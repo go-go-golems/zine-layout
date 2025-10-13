@@ -41,6 +41,20 @@ type runResult struct {
 	ExpectedHeight int
 	ActualWidth    int
 	ActualHeight   int
+	Timings        []timingEntry
+	TimingJSON     string
+}
+
+type timingEntry struct {
+	Label    string
+	Duration time.Duration
+}
+
+func (r *runResult) addTiming(label string, dur time.Duration) {
+	if r == nil {
+		return
+	}
+	r.Timings = append(r.Timings, timingEntry{Label: label, Duration: dur})
 }
 
 func main() {
@@ -187,11 +201,14 @@ func runScenario(outRoot string, sc scenario) runResult {
 	}
 
 	settings := sc.Settings
+	start := time.Now()
 	if err := settings.Canonicalize(); err != nil {
+		result.addTiming("canonicalize_settings", time.Since(start))
 		result.Error = fmt.Errorf("canonicalize settings: %w", err)
 		result.ErrorMessage = err.Error()
-		return result
+		return finalizePagelayoutResult(result)
 	}
+	result.addTiming("canonicalize_settings", time.Since(start))
 	result.Settings = settings
 
 	var layoutResult *imagelayout.ViewportResult
@@ -200,37 +217,42 @@ func runScenario(outRoot string, sc scenario) runResult {
 		result.Layout = layoutResult
 	}
 
+	start = time.Now()
 	src := makeSampleImage(sc.SourceWidth, sc.SourceHeight)
+	result.addTiming("synthesize_source_image", time.Since(start))
 
 	scenarioDir := filepath.Join(outRoot, sc.ID)
 	if err := os.MkdirAll(scenarioDir, 0o755); err != nil {
 		result.Error = fmt.Errorf("create scenario dir: %w", err)
 		result.ErrorMessage = result.Error.Error()
-		return result
+		return finalizePagelayoutResult(result)
 	}
 
+	start = time.Now()
 	renderRes, err := renderer.RenderPage(renderer.RenderContext{
 		Settings:       settings,
 		Source:         src,
 		LayoutResult:   layoutResult,
 		ThumbnailMaxPx: 512,
 	})
+	result.addTiming("renderer_render_page", time.Since(start))
 	if err != nil {
 		result.Error = fmt.Errorf("render page: %w", err)
 		result.ErrorMessage = result.Error.Error()
-		return result
+		return finalizePagelayoutResult(result)
 	}
 
 	if renderRes == nil || renderRes.Full == nil {
 		result.Error = fmt.Errorf("render page produced no output")
 		result.ErrorMessage = result.Error.Error()
-		return result
+		return finalizePagelayoutResult(result)
 	}
 
 	writeVariant := func(name string, img image.Image) error {
 		if img == nil {
 			return nil
 		}
+		startWrite := time.Now()
 		filename := fmt.Sprintf("%s.png", name)
 		outPath := filepath.Join(scenarioDir, filename)
 		fp, err := os.Create(outPath)
@@ -243,13 +265,14 @@ func runScenario(outRoot string, sc scenario) runResult {
 		}
 		rel := filepath.ToSlash(filepath.Join(sc.ID, filename))
 		result.OutputPaths[name] = rel
+		result.addTiming("write_variant_"+name, time.Since(startWrite))
 		return nil
 	}
 
 	if err := writeVariant("full", renderRes.Full); err != nil {
 		result.Error = fmt.Errorf("write full variant: %w", err)
 		result.ErrorMessage = result.Error.Error()
-		return result
+		return finalizePagelayoutResult(result)
 	}
 
 	variantNames := make([]string, 0, len(renderRes.Variants))
@@ -264,7 +287,7 @@ func runScenario(outRoot string, sc scenario) runResult {
 		if err := writeVariant(name, renderRes.Variants[name]); err != nil {
 			result.Error = fmt.Errorf("write %s variant: %w", name, err)
 			result.ErrorMessage = result.Error.Error()
-			return result
+			return finalizePagelayoutResult(result)
 		}
 	}
 
@@ -273,7 +296,70 @@ func runScenario(outRoot string, sc scenario) runResult {
 	result.ActualWidth = renderRes.Full.Bounds().Dx()
 	result.ActualHeight = renderRes.Full.Bounds().Dy()
 
-	return result
+	return finalizePagelayoutResult(result)
+}
+
+func finalizePagelayoutResult(res runResult) runResult {
+	res.TimingJSON = marshalTimings(res.Timings)
+	return res
+}
+
+type timingRow struct {
+	Label    string
+	Duration string
+}
+
+func marshalTimings(entries []timingEntry) string {
+	if len(entries) == 0 {
+		return ""
+	}
+	type timingOut struct {
+		Label      string  `json:"label"`
+		Duration   string  `json:"duration"`
+		DurationMS float64 `json:"duration_ms"`
+		DurationNS int64   `json:"duration_ns"`
+	}
+	out := make([]timingOut, 0, len(entries))
+	for _, entry := range entries {
+		out = append(out, timingOut{
+			Label:      entry.Label,
+			Duration:   formatDuration(entry.Duration),
+			DurationMS: float64(entry.Duration) / float64(time.Millisecond),
+			DurationNS: entry.Duration.Nanoseconds(),
+		})
+	}
+	data, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
+func toTimingRows(entries []timingEntry) []timingRow {
+	rows := make([]timingRow, 0, len(entries))
+	for _, entry := range entries {
+		rows = append(rows, timingRow{
+			Label:    entry.Label,
+			Duration: formatDuration(entry.Duration),
+		})
+	}
+	return rows
+}
+
+func formatDuration(d time.Duration) string {
+	if d <= 0 {
+		return "0s"
+	}
+	if d < time.Microsecond {
+		return d.String()
+	}
+	if d < time.Millisecond {
+		return d.Round(10 * time.Nanosecond).String()
+	}
+	if d < time.Second {
+		return d.Round(100 * time.Microsecond).String()
+	}
+	return d.Round(time.Millisecond).String()
 }
 
 func writeReport(outRoot string, results []runResult) error {
@@ -295,6 +381,9 @@ code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;background:#0f1
 .status-ok{color:#15803d;font-weight:600;}
 .status-mismatch{color:#b91c1c;font-weight:600;}
 .error{color:#b91c1c;font-weight:600;border:1px solid rgba(185,28,28,0.2);background:#fee2e2;padding:0.75rem;border-radius:0.5rem;}
+table{width:100%;border-collapse:collapse;font-size:0.85rem;margin-top:1rem;}
+th,td{padding:0.45rem 0.6rem;text-align:left;border-bottom:1px solid rgba(148,163,184,0.35);}
+th{background:rgba(15,23,42,0.05);font-weight:600;}
 `)
 	buf.WriteString("</style>\n</head>\n<body>\n")
 	buf.WriteString("<header><h1>Pagelayout Validation</h1>")
@@ -335,6 +424,23 @@ code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;background:#0f1
 		buf.WriteString(fmt.Sprintf("<li>Canvas: expected %dx%d px · actual %dx%d px</li>\n",
 			res.ExpectedWidth, res.ExpectedHeight, res.ActualWidth, res.ActualHeight))
 		buf.WriteString("</ul>\n")
+
+		timingRows := toTimingRows(res.Timings)
+		if len(timingRows) > 0 {
+			buf.WriteString("<h3>Timings</h3>\n")
+			buf.WriteString("<table><thead><tr><th>Step</th><th>Duration</th></tr></thead><tbody>\n")
+			for _, row := range timingRows {
+				buf.WriteString(fmt.Sprintf("<tr><td>%s</td><td>%s</td></tr>\n",
+					template.HTMLEscapeString(row.Label),
+					template.HTMLEscapeString(row.Duration)))
+			}
+			buf.WriteString("</tbody></table>\n")
+			if res.TimingJSON != "" {
+				buf.WriteString("<pre>")
+				buf.WriteString(template.HTMLEscapeString(res.TimingJSON))
+				buf.WriteString("</pre>\n")
+			}
+		}
 
 		buf.WriteString("<div class=\"grid\">\n")
 		keys := make([]string, 0, len(res.OutputPaths))

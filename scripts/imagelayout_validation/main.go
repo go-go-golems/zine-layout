@@ -1,22 +1,25 @@
 package main
 
 import (
-	"bytes"
-	"context"
-	"encoding/json"
-	"fmt"
-	"html/template"
-	"image"
-	"image/color"
-	"image/draw"
-	"image/png"
-	"math"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"sort"
-	"strings"
-	"time"
+    "bytes"
+    "context"
+    "encoding/json"
+    "flag"
+    "fmt"
+    "html/template"
+    "image"
+    "image/color"
+    "image/draw"
+    "image/png"
+    _ "image/jpeg"
+    _ "image/gif"
+    "math"
+    "os"
+    "os/exec"
+    "path/filepath"
+    "sort"
+    "strings"
+    "time"
 
 	xdraw "golang.org/x/image/draw"
 
@@ -56,11 +59,33 @@ type runResult struct {
 	TraceJSON     string
 	SettingsJSON  string
 	ResultJSON    string
+	Timings       []timingEntry
+	TimingJSON    string
 	Error         error
 }
 
+type timingEntry struct {
+	Label    string
+	Duration time.Duration
+}
+
+var preloadCursor int
+
+func (r *runResult) addTiming(label string, dur time.Duration) {
+	if r == nil {
+		return
+	}
+	r.Timings = append(r.Timings, timingEntry{Label: label, Duration: dur})
+}
+
 func main() {
-	scenarios := []scenario{
+    var (
+        assetDir = flag.String("assets", "", "Optional directory of source images to reuse for validation runs")
+        limit    = flag.Int("limit", 0, "Optional limit on number of assets fetched from --assets directory (0=all)")
+    )
+    flag.Parse()
+
+    scenarios := []scenario{
 		{
 			ID:          "page-contain",
 			Name:        "Page / Contain",
@@ -153,16 +178,21 @@ func main() {
 		panic(err)
 	}
 
-	var results []runResult
-	for _, sc := range scenarios {
-		for _, sz := range sizes {
-			res := executeScenario(cliPath, sc, sz, outputRoot)
-			results = append(results, res)
-			if res.Error != nil {
-				fmt.Fprintf(os.Stderr, "scenario %s/%s failed: %v\n", sc.ID, sz.ID, res.Error)
-			}
-		}
-	}
+    preload, err := loadCustomAssets(*assetDir, *limit)
+    if err != nil {
+        panic(err)
+    }
+
+    var results []runResult
+    for _, sc := range scenarios {
+        for _, sz := range sizes {
+            res := executeScenario(cliPath, sc, sz, outputRoot, preload)
+            results = append(results, res)
+            if res.Error != nil {
+                fmt.Fprintf(os.Stderr, "scenario %s/%s failed: %v\n", sc.ID, sz.ID, res.Error)
+            }
+        }
+    }
 
 	if err := writeReport(outputRoot, results); err != nil {
 		panic(err)
@@ -198,17 +228,22 @@ func buildCLI(outputRoot string) (string, error) {
 	return binPath, nil
 }
 
-func executeScenario(cliPath string, sc scenario, sz sizeSpec, root string) runResult {
+func executeScenario(cliPath string, sc scenario, sz sizeSpec, root string, preload []image.Image) runResult {
 	res := runResult{Scenario: sc, Size: sz}
 
-	img := synthesizeImage(sc.ID, sz)
+    start := time.Now()
+    img := inputImageForScenario(sc, sz, preload)
+	res.addTiming("synthesize_image", time.Since(start))
 	assetName := fmt.Sprintf("%s_%s.png", sc.ID, sz.ID)
 	assetPath := filepath.Join(root, "assets", assetName)
+	start = time.Now()
 	if err := savePNG(assetPath, img); err != nil {
+		res.TimingJSON = marshalTimings(res.Timings)
 		res.Error = fmt.Errorf("save source image: %w", err)
 		return res
 	}
-	res.SourceImage = relPath(assetPath)
+	res.addTiming("write_source_image", time.Since(start))
+	res.SourceImage = relPathFrom(root, assetPath)
 
 	cmdArgs := append([]string{"imagelayout", "compute", "--source-width", fmt.Sprint(sz.Width), "--source-height", fmt.Sprint(sz.Height)}, sc.Args...)
 	res.Command = cliPath + " " + strings.Join(cmdArgs, " ")
@@ -219,49 +254,67 @@ func executeScenario(cliPath string, sc scenario, sz sizeSpec, root string) runR
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
+	start = time.Now()
 	err := cmd.Run()
+	res.addTiming("cli_imagelayout_compute", time.Since(start))
 	res.RawOutput = stdout.Bytes()
 	if err != nil {
+		res.TimingJSON = marshalTimings(res.Timings)
 		res.Error = fmt.Errorf("command failed: %w (stderr: %s)", err, stderr.String())
 		return res
 	}
 
 	var comp imagelayout.Computation
+	start = time.Now()
 	if err := json.Unmarshal(res.RawOutput, &comp); err != nil {
+		res.TimingJSON = marshalTimings(res.Timings)
 		res.Error = fmt.Errorf("decode output: %w", err)
 		return res
 	}
+	res.addTiming("decode_computation_json", time.Since(start))
 	res.Computation = &comp
 
+	start = time.Now()
 	inputs, err := engine.InputsFromSettings(comp.Settings, imagelayout.ImageMeta{Width: sz.Width, Height: sz.Height})
 	if err != nil {
+		res.TimingJSON = marshalTimings(res.Timings)
 		res.Error = fmt.Errorf("derive inputs: %w", err)
 		return res
 	}
+	res.addTiming("derive_inputs", time.Since(start))
 	res.Inputs = inputs
 
+	start = time.Now()
 	res.Validation = validateComputation(comp, inputs)
+	res.addTiming("validate_computation", time.Since(start))
 
-	renderPath, overlayPath, err := renderOutputs(root, sc.ID, sz.ID, img, comp, inputs)
+	start = time.Now()
+	renderRelPath, overlayRelPath, err := renderOutputs(root, sc.ID, sz.ID, img, comp, inputs)
 	if err != nil {
+		res.TimingJSON = marshalTimings(res.Timings)
 		res.Error = fmt.Errorf("render outputs: %w", err)
 		return res
 	}
-	res.RenderedImage = relPath(renderPath)
-	res.OverlayImage = relPath(overlayPath)
+	res.addTiming("render_outputs", time.Since(start))
+	res.RenderedImage = renderRelPath
+	res.OverlayImage = overlayRelPath
 
 	res.TraceJSON = marshalPretty(comp.Trace)
 	res.SettingsJSON = marshalPretty(comp.Settings)
 	res.ResultJSON = marshalPretty(comp.Result)
+	res.TimingJSON = marshalTimings(res.Timings)
 	return res
 }
 
-func relPath(path string) string {
-	rel, err := filepath.Rel(".", path)
+func relPathFrom(base, path string) string {
+	rel, err := filepath.Rel(base, path)
 	if err != nil {
-		return path
+		return filepath.ToSlash(path)
 	}
-	return rel
+	if rel == "" {
+		return "."
+	}
+	return filepath.ToSlash(rel)
 }
 
 func savePNG(path string, img image.Image) error {
@@ -277,8 +330,8 @@ func savePNG(path string, img image.Image) error {
 }
 
 func synthesizeImage(seed string, sz sizeSpec) image.Image {
-	img := image.NewRGBA(image.Rect(0, 0, sz.Width, sz.Height))
-	baseColor := colorFromString(seed)
+ img := image.NewRGBA(image.Rect(0, 0, sz.Width, sz.Height))
+ baseColor := colorFromString(seed)
 	draw.Draw(img, img.Bounds(), &image.Uniform{C: baseColor}, image.Point{}, draw.Src)
 
 	// Add diagonal gradient overlay for visual cues
@@ -399,7 +452,7 @@ func renderOutputs(root, scenarioID, sizeID string, src image.Image, comp imagel
 		return "", "", err
 	}
 
-	return renderPath, overlayPath, nil
+	return relPathFrom(root, renderPath), relPathFrom(root, overlayPath), nil
 }
 
 func rectToImageRect(r imagelayout.Rect) image.Rectangle {
@@ -480,6 +533,64 @@ func marshalPretty(v interface{}) string {
 	return string(data)
 }
 
+type timingRow struct {
+	Label    string
+	Duration string
+}
+
+func marshalTimings(entries []timingEntry) string {
+	if len(entries) == 0 {
+		return ""
+	}
+	type timingOut struct {
+		Label      string  `json:"label"`
+		Duration   string  `json:"duration"`
+		DurationMS float64 `json:"duration_ms"`
+		DurationNS int64   `json:"duration_ns"`
+	}
+	out := make([]timingOut, 0, len(entries))
+	for _, entry := range entries {
+		out = append(out, timingOut{
+			Label:      entry.Label,
+			Duration:   formatDuration(entry.Duration),
+			DurationMS: float64(entry.Duration) / float64(time.Millisecond),
+			DurationNS: entry.Duration.Nanoseconds(),
+		})
+	}
+	data, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
+func toTimingRows(entries []timingEntry) []timingRow {
+	rows := make([]timingRow, 0, len(entries))
+	for _, entry := range entries {
+		rows = append(rows, timingRow{
+			Label:    entry.Label,
+			Duration: formatDuration(entry.Duration),
+		})
+	}
+	return rows
+}
+
+func formatDuration(d time.Duration) string {
+	if d <= 0 {
+		return "0s"
+	}
+	if d < time.Microsecond {
+		return d.String()
+	}
+	if d < time.Millisecond {
+		return d.Round(10 * time.Nanosecond).String()
+	}
+	if d < time.Second {
+		return d.Round(100 * time.Microsecond).String()
+	}
+	return d.Round(time.Millisecond).String()
+}
+
 func titleCase(s string) string {
 	if s == "" {
 		return s
@@ -520,6 +631,9 @@ figure { margin: 0; }
 figcaption { margin-top: 0.4rem; font-size: 0.85rem; color: #475569; }
 img { max-width: 100%; border-radius: 8px; border: 1px solid rgba(15, 23, 42, 0.1); background: #fff; }
 ul { padding-left: 1.2rem; }
+table { width: 100%; border-collapse: collapse; font-size: 0.85rem; margin-top: 0.75rem; }
+th, td { padding: 0.4rem 0.55rem; text-align: left; border-bottom: 1px solid rgba(148, 163, 184, 0.35); }
+th { background: rgba(15, 23, 42, 0.05); font-weight: 600; }
 </style>
 </head>
 <body>
@@ -550,6 +664,22 @@ ul { padding-left: 1.2rem; }
             {{range .Validation.Errors}}<li style="color:#b91c1c">{{.}}</li>{{end}}
           </ul>
         </details>
+        {{if .TimingRows}}
+        <details>
+          <summary>Timings</summary>
+          <table>
+            <thead><tr><th>Step</th><th>Duration</th></tr></thead>
+            <tbody>
+              {{range .TimingRows}}
+              <tr><td>{{.Label}}</td><td>{{.Duration}}</td></tr>
+              {{end}}
+            </tbody>
+          </table>
+          {{if .TimingJSON}}
+          <pre>{{.TimingJSON}}</pre>
+          {{end}}
+        </details>
+        {{end}}
         <details>
           <summary>Trace</summary>
           <pre>{{.TraceJSON}}</pre>
@@ -585,8 +715,9 @@ ul { padding-left: 1.2rem; }
 
 	type templateRun struct {
 		runResult
-		Scenario scenario
-		Size     sizeSpec
+		Scenario   scenario
+		Size       sizeSpec
+		TimingRows []timingRow
 	}
 
 	type templateItem struct {
@@ -603,7 +734,12 @@ ul { padding-left: 1.2rem; }
 
 	grouped := map[string][]templateRun{}
 	for _, res := range results {
-		grouped[res.Scenario.ID] = append(grouped[res.Scenario.ID], templateRun{runResult: res, Scenario: res.Scenario, Size: res.Size})
+		grouped[res.Scenario.ID] = append(grouped[res.Scenario.ID], templateRun{
+			runResult:  res,
+			Scenario:   res.Scenario,
+			Size:       res.Size,
+			TimingRows: toTimingRows(res.Timings),
+		})
 	}
 
 	for _, scRuns := range grouped {

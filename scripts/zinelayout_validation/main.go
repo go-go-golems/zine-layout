@@ -46,6 +46,9 @@ type runResult struct {
 	PageResults []pageResult
 	Stdout      string
 	Stderr      string
+	Timings     []timingEntry
+	TimingRows  []timingRow
+	TimingJSON  string
 	Error       error
 }
 
@@ -68,6 +71,9 @@ type pageResult struct {
 	DiagnosticsRaw string
 	Status         string
 	Error          string
+	Timings        []timingEntry
+	TimingRows     []timingRow
+	TimingJSON     string
 }
 
 type pageDiagnostics struct {
@@ -103,6 +109,30 @@ type cellSummary struct {
 		Bottom int `json:"bottom"`
 		Left   int `json:"left"`
 	} `json:"margins"`
+}
+
+type timingEntry struct {
+	Label    string
+	Duration time.Duration
+}
+
+type timingRow struct {
+	Label    string
+	Duration string
+}
+
+func (r *runResult) addTiming(label string, dur time.Duration) {
+	if r == nil {
+		return
+	}
+	r.Timings = append(r.Timings, timingEntry{Label: label, Duration: dur})
+}
+
+func (p *pageResult) addTiming(label string, dur time.Duration) {
+	if p == nil {
+		return
+	}
+	p.Timings = append(p.Timings, timingEntry{Label: label, Duration: dur})
 }
 
 func main() {
@@ -303,7 +333,7 @@ output_pages:
 			panic(err)
 		}
 		scenarios[i].SpecPath = path
-		scenarios[i].SpecDisplay = relPath(path)
+		scenarios[i].SpecDisplay = relPathFrom(outputRoot, path)
 	}
 
 	var results []runResult
@@ -349,14 +379,16 @@ func buildCLI(outputRoot string) (string, error) {
 
 func executeScenario(cliPath string, sc scenario, sz sizeSpec, root string) runResult {
 	res := runResult{Scenario: sc, Size: sz}
+	start := time.Now()
 	layouts, err := app.LoadLayoutsFromSpec(sc.SpecPath, map[string]interface{}{})
+	res.addTiming("parse_spec", time.Since(start))
 	if err != nil {
 		res.Error = fmt.Errorf("parse spec: %w", err)
-		return res
+		return finalizeRunResult(res)
 	}
 	if len(layouts) == 0 {
 		res.Error = fmt.Errorf("no layout documents in %s", sc.SpecPath)
-		return res
+		return finalizeRunResult(res)
 	}
 	zl := layouts[0]
 
@@ -370,24 +402,26 @@ func executeScenario(cliPath string, sc scenario, sz sizeSpec, root string) runR
 	}
 	if maxInput == 0 {
 		res.Error = fmt.Errorf("spec %s has no layout cells", sc.ID)
-		return res
+		return finalizeRunResult(res)
 	}
 
+	start = time.Now()
 	images, err := synthesizeInputs(sc.ID, sz, maxInput, root)
+	res.addTiming("synthesize_inputs", time.Since(start))
 	if err != nil {
 		res.Error = err
-		return res
+		return finalizeRunResult(res)
 	}
 	res.InputImages = images
 
 	renderDir := filepath.Join(root, "renders", fmt.Sprintf("%s_%s", sc.ID, sz.ID))
 	if err := os.RemoveAll(renderDir); err != nil {
 		res.Error = err
-		return res
+		return finalizeRunResult(res)
 	}
 	if err := os.MkdirAll(renderDir, 0o755); err != nil {
 		res.Error = err
-		return res
+		return finalizeRunResult(res)
 	}
 
 	absSpec, _ := filepath.Abs(sc.SpecPath)
@@ -413,21 +447,25 @@ func executeScenario(cliPath string, sc scenario, sz sizeSpec, root string) runR
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
+	start = time.Now()
 	err = cmd.Run()
+	res.addTiming("cli_render", time.Since(start))
 	res.Stdout = stdout.String()
 	res.Stderr = stderr.String()
 	if err != nil {
 		res.Error = fmt.Errorf("command failed: %w", err)
-		return res
+		return finalizeRunResult(res)
 	}
 
-	pageResults, err := validateOutputs(sc.SpecPath, images, renderDir)
+	start = time.Now()
+	pageResults, err := validateOutputs(sc.SpecPath, images, renderDir, root)
+	res.addTiming("validate_outputs", time.Since(start))
 	if err != nil {
 		res.Error = err
-		return res
+		return finalizeRunResult(res)
 	}
 	res.PageResults = pageResults
-	return res
+	return finalizeRunResult(res)
 }
 
 func synthesizeInputs(scenarioID string, sz sizeSpec, count int, root string) ([]imageInfo, error) {
@@ -441,7 +479,7 @@ func synthesizeInputs(scenarioID string, sz sizeSpec, count int, root string) ([
 		}
 		infos = append(infos, imageInfo{
 			Path:        path,
-			DisplayPath: relPath(path),
+			DisplayPath: relPathFrom(root, path),
 			Width:       sz.Width,
 			Height:      sz.Height,
 		})
@@ -519,7 +557,7 @@ func savePNG(path string, img image.Image) error {
 	return png.Encode(f, img)
 }
 
-func validateOutputs(specPath string, inputs []imageInfo, renderDir string) ([]pageResult, error) {
+func validateOutputs(specPath string, inputs []imageInfo, renderDir string, root string) ([]pageResult, error) {
 	var results []pageResult
 
 	baseLayouts, err := app.LoadLayoutsFromSpec(specPath, map[string]interface{}{})
@@ -549,9 +587,11 @@ func validateOutputs(specPath string, inputs []imageInfo, renderDir string) ([]p
 		pr := pageResult{PageID: basePage.ID}
 		outputPath := filepath.Join(renderDir, ensurePNGExtension(basePage.ID))
 		pr.OutputPath = outputPath
-		pr.DisplayPath = relPath(outputPath)
+		pr.DisplayPath = relPathFrom(root, outputPath)
 
+		start := time.Now()
 		layoutCopies, err := app.LoadLayoutsFromSpec(specPath, map[string]interface{}{})
+		pr.addTiming("parse_spec_for_page", time.Since(start))
 		if err != nil {
 			return nil, fmt.Errorf("re-parse spec for page %s: %w", basePage.ID, err)
 		}
@@ -571,30 +611,38 @@ func validateOutputs(specPath string, inputs []imageInfo, renderDir string) ([]p
 			return nil, fmt.Errorf("unable to locate page %s in spec", basePage.ID)
 		}
 
+		start = time.Now()
 		if err := current.ComputeAllMargins(); err != nil {
 			return nil, fmt.Errorf("compute margins: %w", err)
 		}
+		pr.addTiming("compute_margins", time.Since(start))
 
+		start = time.Now()
 		diag, err := computeDiagnostics(&current, targetPage, images)
 		if err != nil {
 			return nil, fmt.Errorf("diagnostics for %s: %w", basePage.ID, err)
 		}
+		pr.addTiming("compute_diagnostics", time.Since(start))
 		pr.Diagnostics = diag
 		diagJSON, _ := json.MarshalIndent(diag, "", "  ")
 		pr.DiagnosticsRaw = string(diagJSON)
 
+		start = time.Now()
 		expectedImage, err := current.CreateOutputImage(targetPage, images)
 		if err != nil {
 			return nil, fmt.Errorf("render expected image for %s: %w", basePage.ID, err)
 		}
+		pr.addTiming("render_expected_image", time.Since(start))
 		pr.ExpectedWidth = expectedImage.Bounds().Dx()
 		pr.ExpectedHeight = expectedImage.Bounds().Dy()
 
+		start = time.Now()
 		actualW, actualH, err := imageDimensions(outputPath)
+		pr.addTiming("read_render_dimensions", time.Since(start))
 		if err != nil {
 			pr.Status = "error"
 			pr.Error = fmt.Sprintf("read output: %v", err)
-			results = append(results, pr)
+			results = append(results, finalizePageResult(pr))
 			continue
 		}
 		pr.ActualWidth = actualW
@@ -607,7 +655,7 @@ func validateOutputs(specPath string, inputs []imageInfo, renderDir string) ([]p
 			pr.Error = fmt.Sprintf("expected %dx%d got %dx%d", pr.ExpectedWidth, pr.ExpectedHeight, actualW, actualH)
 		}
 
-		results = append(results, pr)
+		results = append(results, finalizePageResult(pr))
 	}
 
 	return results, nil
@@ -763,6 +811,71 @@ func computeDiagnostics(zl *zinelayout.ZineLayout, page *zinelayout.OutputPage, 
 	return diag, nil
 }
 
+func finalizeRunResult(res runResult) runResult {
+	res.TimingRows = toTimingRows(res.Timings)
+	res.TimingJSON = marshalTimings(res.Timings)
+	return res
+}
+
+func finalizePageResult(pr pageResult) pageResult {
+	pr.TimingRows = toTimingRows(pr.Timings)
+	pr.TimingJSON = marshalTimings(pr.Timings)
+	return pr
+}
+
+func marshalTimings(entries []timingEntry) string {
+	if len(entries) == 0 {
+		return ""
+	}
+	type timingOut struct {
+		Label      string  `json:"label"`
+		Duration   string  `json:"duration"`
+		DurationMS float64 `json:"duration_ms"`
+		DurationNS int64   `json:"duration_ns"`
+	}
+	out := make([]timingOut, 0, len(entries))
+	for _, entry := range entries {
+		out = append(out, timingOut{
+			Label:      entry.Label,
+			Duration:   formatDuration(entry.Duration),
+			DurationMS: float64(entry.Duration) / float64(time.Millisecond),
+			DurationNS: entry.Duration.Nanoseconds(),
+		})
+	}
+	data, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
+func toTimingRows(entries []timingEntry) []timingRow {
+	rows := make([]timingRow, 0, len(entries))
+	for _, entry := range entries {
+		rows = append(rows, timingRow{
+			Label:    entry.Label,
+			Duration: formatDuration(entry.Duration),
+		})
+	}
+	return rows
+}
+
+func formatDuration(d time.Duration) string {
+	if d <= 0 {
+		return "0s"
+	}
+	if d < time.Microsecond {
+		return d.String()
+	}
+	if d < time.Millisecond {
+		return d.Round(10 * time.Nanosecond).String()
+	}
+	if d < time.Second {
+		return d.Round(100 * time.Microsecond).String()
+	}
+	return d.Round(time.Millisecond).String()
+}
+
 func ensureMargin(m *zinelayout.Margin) *zinelayout.Margin {
 	if m == nil {
 		return &zinelayout.Margin{}
@@ -770,10 +883,13 @@ func ensureMargin(m *zinelayout.Margin) *zinelayout.Margin {
 	return m
 }
 
-func relPath(path string) string {
-	rel, err := filepath.Rel(".", path)
+func relPathFrom(base, path string) string {
+	rel, err := filepath.Rel(base, path)
 	if err != nil {
-		return path
+		return filepath.ToSlash(path)
+	}
+	if rel == "" {
+		return "."
 	}
 	return filepath.ToSlash(rel)
 }
@@ -853,6 +969,22 @@ code { background: rgba(15, 23, 42, 0.08); padding: 0.1rem 0.35rem; border-radiu
             </tbody>
           </table>
         </details>
+        {{if .TimingRows}}
+        <details>
+          <summary>Timings</summary>
+          <table>
+            <thead><tr><th>Step</th><th>Duration</th></tr></thead>
+            <tbody>
+              {{range .TimingRows}}
+              <tr><td>{{.Label}}</td><td>{{.Duration}}</td></tr>
+              {{end}}
+            </tbody>
+          </table>
+          {{if .TimingJSON}}
+          <pre>{{.TimingJSON}}</pre>
+          {{end}}
+        </details>
+        {{end}}
         {{range .PageResults}}
           <details open>
             <summary>Page {{.PageID}} – {{.ActualWidth}}×{{.ActualHeight}} px (expected {{.ExpectedWidth}}×{{.ExpectedHeight}})</summary>
@@ -869,6 +1001,22 @@ code { background: rgba(15, 23, 42, 0.08); padding: 0.1rem 0.35rem; border-radiu
               <img src="{{.DisplayPath}}" alt="Rendered page {{.PageID}}" />
               <figcaption>Rendered page output</figcaption>
             </figure>
+            {{if .TimingRows}}
+            <details>
+              <summary>Timings</summary>
+              <table>
+                <thead><tr><th>Step</th><th>Duration</th></tr></thead>
+                <tbody>
+                  {{range .TimingRows}}
+                  <tr><td>{{.Label}}</td><td>{{.Duration}}</td></tr>
+                  {{end}}
+                </tbody>
+              </table>
+              {{if .TimingJSON}}
+              <pre>{{.TimingJSON}}</pre>
+              {{end}}
+            </details>
+            {{end}}
             <details>
               <summary>Layout diagnostics</summary>
               <pre>{{.DiagnosticsRaw}}</pre>
