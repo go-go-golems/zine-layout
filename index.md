@@ -19,15 +19,16 @@ This index highlights the primary entry points for working on image layout behav
 
 ## Validation & QA Utilities (`scripts`)
 - **`scripts/imagelayout_validation/main.go`** – Generates synthetic test images, invokes `zine-layout imagelayout compute` across page, crop, and fit templates, validates geometry against the derived engine inputs, renders the resulting placements, and emits a rich HTML report (stored under `ttmp/<date>/imagelayout-validation/index.html`). Useful for manual inspection of algorithm behaviour.
-- **`scripts/pagelayout_validation/main.go`** – Builds representative zine layout specs, synthesises multi-image inputs across portrait, landscape, and square ratios, shells out to `zine-layout render`, verifies the generated page dimensions against library computations, and assembles an HTML dashboard (under `ttmp/<date>/pagelayout-validation/index.html`) with CLI traces, diagnostics, and rendered pages.
+- **`scripts/pagelayout_validation/main.go`** – Exercises representative page layout scenarios directly against `pkg/pagelayout/renderer`, renders multiple placement variants (fill, snap, absolute, spreads), and assembles an HTML report in `ttmp/<date>/pagelayout-validation/index.html` to confirm canvas dimensions and target placement geometry.
+- **`scripts/zinelayout_validation/main.go`** – Builds zine layout specs, synthesises multi-image inputs across portrait, landscape, and square ratios, shells out to `zine-layout render`, verifies the generated page dimensions against library computations, and assembles an HTML dashboard (under `ttmp/<date>/zinelayout-validation/index.html`) with CLI traces, diagnostics, and rendered pages.
 
 ## Temporary Artifacts (`ttmp/<date>`)
-- Daily folders collect generated reports, screenshots, and debugging notes. The validation scripts write inputs (`assets/`), overlays or diagnostics, render outputs (`renders/`), and `index.html` into `ttmp/<date>/imagelayout-validation/` and `ttmp/<date>/pagelayout-validation/`.
+- Daily folders collect generated reports, screenshots, and debugging notes. The validation scripts write inputs (`assets/`), overlays or diagnostics, render outputs (`renders/`), and `index.html` into `ttmp/<date>/imagelayout-validation/`, `ttmp/<date>/pagelayout-validation/`, and `ttmp/<date>/zinelayout-validation/`.
 
 ## How to Explore Quickly
 1. Start with the CLI command to understand accepted flags (`cmd/zine-layout/cmds/imagelayout/compute.go`).
 2. Follow the call into the engine (`pkg/imagelayout/engine/engine.go`) for the maths behind mode-specific behaviour.
-3. Use the validation scripts to reproduce scenarios or extend coverage (`go run ./scripts/imagelayout_validation` for viewport maths, `go run ./scripts/pagelayout_validation` for full pages).
+3. Use the validation scripts to reproduce scenarios or extend coverage (`go run ./scripts/imagelayout_validation` for viewport maths, `go run ./scripts/pagelayout_validation` for renderer placement checks, `go run ./scripts/zinelayout_validation` for full zine sheets).
 4. For end-to-end rendering on pages, review `pkg/pagelayout/renderer/renderer.go` alongside the page validation harness outputs.
 
 ## Helpful Commands
@@ -35,8 +36,11 @@ This index highlights the primary entry points for working on image layout behav
 # Run the validation harness and produce the HTML report
 go run ./scripts/imagelayout_validation
 
-# Exercise page layout rendering scenarios and build the dashboard
+# Exercise page layout rendering scenarios and build the renderer report
 go run ./scripts/pagelayout_validation
+
+# Validate zine imposition and export flows
+go run ./scripts/zinelayout_validation
 
 # Execute the existing Go unit tests
 go test ./...

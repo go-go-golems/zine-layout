@@ -3,22 +3,39 @@ package services
 import (
 	"encoding/json"
 	"fmt"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/go-go-golems/zine-layout/pkg/imagelayout"
 	"github.com/go-go-golems/zine-layout/pkg/imagelayout/engine"
+	"github.com/go-go-golems/zine-layout/pkg/pagelayout"
+	"github.com/go-go-golems/zine-layout/pkg/pagelayout/renderer"
 	"github.com/go-go-golems/zine-layout/pkg/repo"
 )
 
 // LayoutService orchestrates template application and laid-out image persistence.
 type LayoutService struct {
-	repos *repo.Repositories
+	repos    *repo.Repositories
+	dataRoot string
 }
 
 // NewLayoutService constructs a layout service using the provided repositories.
 func NewLayoutService(repos *repo.Repositories) *LayoutService {
 	return &LayoutService{repos: repos}
+}
+
+// SetDataRoot configures the filesystem root used to load asset images for rendering.
+func (s *LayoutService) SetDataRoot(root string) {
+	if s == nil {
+		return
+	}
+	s.dataRoot = root
 }
 
 // LayoutComputation captures the canonical persisted payload for a laid-out image.
@@ -175,6 +192,95 @@ func (s *LayoutService) ApplyTemplateToSequence(projectID, sequenceID, templateI
 		results = append(results, record)
 	}
 	return results, nil
+}
+
+// RenderPreview renders a laid-out image into page space and returns the page render result.
+// The preview honours the computed viewport geometry, including crop and target placement.
+func (s *LayoutService) RenderPreview(imageID string) (*renderer.PageRenderResult, error) {
+	if s == nil || s.repos == nil {
+		return nil, fmt.Errorf("layout service not initialized")
+	}
+	if strings.TrimSpace(imageID) == "" {
+		return nil, fmt.Errorf("imageID is required")
+	}
+	if s.dataRoot == "" {
+		return nil, fmt.Errorf("layout service dataRoot not configured")
+	}
+
+	record, err := s.repos.LaidOutImages.Get(imageID)
+	if err != nil {
+		return nil, fmt.Errorf("fetch laid-out image: %w", err)
+	}
+
+	asset, err := s.repos.Assets.Get(record.AssetID)
+	if err != nil {
+		return nil, fmt.Errorf("fetch asset: %w", err)
+	}
+
+	var computation LayoutComputation
+	if strings.TrimSpace(record.ResultJSON) == "" {
+		return nil, fmt.Errorf("laid-out image %s has no computation payload", imageID)
+	}
+	if err := json.Unmarshal([]byte(record.ResultJSON), &computation); err != nil {
+		return nil, fmt.Errorf("decode computation: %w", err)
+	}
+
+	if computation.Settings.DPI <= 0 {
+		return nil, fmt.Errorf("invalid DPI %f for laid-out image %s", computation.Settings.DPI, imageID)
+	}
+
+	meta := imagelayout.ImageMeta{Width: asset.Width, Height: asset.Height}
+	inputs, err := engine.InputsFromSettings(computation.Settings, meta)
+	if err != nil {
+		return nil, fmt.Errorf("recompute inputs: %w", err)
+	}
+
+	pageWidthIn := inputs.CanvasW / computation.Settings.DPI
+	pageHeightIn := inputs.CanvasH / computation.Settings.DPI
+
+	marginTopIn := inputs.MarginTopPx / computation.Settings.DPI
+	marginRightIn := inputs.MarginRightPx / computation.Settings.DPI
+	marginBottomIn := inputs.MarginBottomPx / computation.Settings.DPI
+	marginLeftIn := inputs.MarginLeftPx / computation.Settings.DPI
+
+	pageSettings := pagelayout.PageLayoutSettings{
+		PageWidthIn:     pageWidthIn,
+		PageHeightIn:    pageHeightIn,
+		DPI:             computation.Settings.DPI,
+		MarginTopIn:     marginTopIn,
+		MarginRightIn:   marginRightIn,
+		MarginBottomIn:  marginBottomIn,
+		MarginLeftIn:    marginLeftIn,
+		PositioningMode: "snap",
+		AnchorPreset:    computation.Settings.AnchorPreset,
+	}
+	if err := pageSettings.Canonicalize(); err != nil {
+		return nil, fmt.Errorf("invalid derived page settings: %w", err)
+	}
+
+	absPath := filepath.Join(s.dataRoot, filepath.FromSlash(asset.RelPath))
+	f, err := os.Open(absPath)
+	if err != nil {
+		return nil, fmt.Errorf("open asset image: %w", err)
+	}
+	defer f.Close()
+	srcImg, _, err := image.Decode(f)
+	if err != nil {
+		return nil, fmt.Errorf("decode image: %w", err)
+	}
+
+	ctx := renderer.RenderContext{
+		Settings:       pageSettings,
+		Source:         srcImg,
+		LayoutResult:   &computation.Result,
+		ThumbnailMaxPx: 512,
+	}
+
+	result, err := renderer.RenderPage(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("render preview: %w", err)
+	}
+	return result, nil
 }
 
 // mergeTemplateSettings applies override JSON onto base template settings and returns canonical override JSON.

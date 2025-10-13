@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/png"
 	"net/http"
 	"strings"
 )
@@ -108,6 +110,9 @@ func (s *Server) handleLaidOutImageRoutes(w http.ResponseWriter, r *http.Request
 		case "preview":
 			s.handleLaidOutImagePreview(w, r, imageID)
 			return
+		case "computation":
+			s.handleLaidOutImageComputation(w, r, imageID)
+			return
 		case "export":
 			s.handleLaidOutImageExport(w, r, imageID)
 			return
@@ -204,6 +209,58 @@ func (s *Server) handleLaidOutImageRoutes(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleLaidOutImagePreview(w http.ResponseWriter, r *http.Request, imageID string) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", "GET")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.layout == nil {
+		respondError(w, http.StatusInternalServerError, "layout service is not initialized")
+		return
+	}
+	result, err := s.layout.RenderPreview(imageID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			http.NotFound(w, r)
+			return
+		}
+		respondError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	variant := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("variant")))
+	if variant == "" {
+		variant = "thumbnail"
+	}
+
+	var img image.Image
+	switch variant {
+	case "full":
+		img = result.Full
+	default:
+		if v, ok := result.Variants[variant]; ok {
+			img = v
+		}
+		if img == nil && variant == "combined" {
+			img = result.Full
+		}
+	}
+
+	if img == nil {
+		respondError(w, http.StatusNotFound, fmt.Sprintf("preview variant %q not available", variant))
+		return
+	}
+
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+	w.Header().Set("Pragma", "no-cache")
+	w.Header().Set("Expires", "0")
+	if err := png.Encode(w, img); err != nil {
+		respondError(w, http.StatusInternalServerError, fmt.Sprintf("encode preview: %v", err))
+		return
+	}
+}
+
+func (s *Server) handleLaidOutImageComputation(w http.ResponseWriter, r *http.Request, imageID string) {
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", "GET")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)

@@ -37,15 +37,15 @@ func (c *PreviewCommand) RunIntoGlazeProcessor(
 		return fmt.Errorf("id is required")
 	}
 
-	url := fmt.Sprintf("%s/api/laid-out-images/%s/preview", settings.Server, settings.ID)
+	url := fmt.Sprintf("%s/api/laid-out-images/%s/computation", settings.Server, settings.ID)
 	resp, err := http.Get(url)
 	if err != nil {
-		return fmt.Errorf("failed to fetch preview: %w", err)
+		return fmt.Errorf("failed to fetch computation: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusNotImplemented {
-		return fmt.Errorf("preview not available: server returned 501")
+		return fmt.Errorf("computation not available: server returned 501")
 	}
 	if resp.StatusCode == http.StatusNotFound {
 		return fmt.Errorf("laid-out image %s not found", settings.ID)
@@ -66,7 +66,7 @@ func (c *PreviewCommand) RunIntoGlazeProcessor(
 
 	row := types.NewRow(
 		types.MRP("laid_out_image_id", settings.ID),
-		types.MRP("preview", previewJSON),
+		types.MRP("computation", previewJSON),
 	)
 	return gp.AddRow(ctx, row)
 }
@@ -80,7 +80,7 @@ func NewPreviewCommand() (*cobra.Command, error) {
 	cmd := &PreviewCommand{
 		CommandDescription: cmds.NewCommandDescription(
 			"preview",
-			cmds.WithShort("Retrieve preview data for a laid-out image"),
+			cmds.WithShort("Retrieve computation data for a laid-out image"),
 			cmds.WithFlags(
 				parameters.NewParameterDefinition(
 					"server",
