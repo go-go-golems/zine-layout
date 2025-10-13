@@ -722,8 +722,8 @@ export const api = createApi({
         { type: 'LaidOutImage', id: `LIST-${projectId}` },
       ],
     }),
-    previewLaidOutImage: builder.query<ImageLayoutComputation, { id: string }>({
-      query: ({ id }) => `/laid-out-images/${encodeURIComponent(id)}/preview`,
+    getLaidOutImageComputation: builder.query<ImageLayoutComputation, { id: string }>({
+      query: ({ id }) => `/laid-out-images/${encodeURIComponent(id)}/computation`,
       transformResponse: (response: { result: ImageLayoutComputation }) => response.result,
     }),
 
@@ -1051,7 +1051,7 @@ export const {
   useCreateLaidOutImageMutation,
   useUpdateLaidOutImageMutation,
   useDeleteLaidOutImageMutation,
-  usePreviewLaidOutImageQuery,
+  useGetLaidOutImageComputationQuery,
   useGetLaidOutPagesQuery,
   useGetLaidOutPageQuery,
   useCreateLaidOutPageMutation,

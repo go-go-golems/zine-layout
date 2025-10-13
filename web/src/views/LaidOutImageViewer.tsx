@@ -6,7 +6,7 @@ import {
   useGetImageLayoutTemplatesQuery,
   useGetLaidOutImageQuery,
   useGetLaidOutImagesQuery,
-  usePreviewLaidOutImageQuery,
+  useGetLaidOutImageComputationQuery,
   useUpdateLaidOutImageMutation,
   type Asset,
   type ImageLayoutTemplate,
@@ -43,7 +43,7 @@ export const LaidOutImageViewer: React.FC<LaidOutImageViewerProps> = ({ projectI
 
   const [selectedImageId, setSelectedImageId] = useState<string | null>(null);
   const selectedImageQuery = useGetLaidOutImageQuery({ id: selectedImageId ?? '' }, { skip: !selectedImageId });
-  const previewQuery = usePreviewLaidOutImageQuery({ id: selectedImageId ?? '' }, { skip: !selectedImageId });
+  const computationQuery = useGetLaidOutImageComputationQuery({ id: selectedImageId ?? '' }, { skip: !selectedImageId });
 
   const [createImage, createState] = useCreateLaidOutImageMutation();
   const [updateImage, updateState] = useUpdateLaidOutImageMutation();
@@ -275,10 +275,10 @@ export const LaidOutImageViewer: React.FC<LaidOutImageViewerProps> = ({ projectI
               </div>
               <div>
                 <h4 className="text-sm font-medium text-gray-700 mb-1">Preview Payload</h4>
-                {previewQuery.isFetching && <p className="text-xs text-gray-500">Loading preview…</p>}
-                {previewQuery.data && (
+                {computationQuery.isFetching && <p className="text-xs text-gray-500">Loading preview…</p>}
+                {computationQuery.data && (
                   <pre className="text-xs bg-gray-900 text-green-200 rounded-md p-3 overflow-x-auto">
-                    {jsonString(previewQuery.data)}
+                    {jsonString(computationQuery.data)}
                   </pre>
                 )}
               </div>

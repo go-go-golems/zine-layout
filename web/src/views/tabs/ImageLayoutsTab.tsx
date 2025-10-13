@@ -11,7 +11,6 @@ import {
   useUpdateLaidOutImageMutation,
   useDeleteLaidOutImageMutation,
   useGetImageSequencesQuery,
-  usePreviewLaidOutImageQuery,
   type ImageLayoutTemplate,
   type LaidOutImage,
   type ImageLayoutViewportSettings,
@@ -89,6 +88,7 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
   const [isCreating, setIsCreating] = useState(false);
   const [editingTemplate, setEditingTemplate] = useState<ImageLayoutTemplate | null>(null);
   const [previewAssetId, setPreviewAssetId] = useState<string>('');
+  const [previewLaidOutImageId, setPreviewLaidOutImageId] = useState<string | null>(null);
 
   // Template Form State
   const [templateName, setTemplateName] = useState('');
@@ -107,9 +107,6 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
   const [marginLeft, setMarginLeft] = useState(0.5);
   const [cropMode, setCropMode] = useState<'fill' | 'fit' | 'custom'>('fill');
   const [aspectRatio, setAspectRatio] = useState<keyof typeof ASPECT_RATIOS>('None');
-  const [userScale, setUserScale] = useState(1);
-  const [positionX, setPositionX] = useState(0);
-  const [positionY, setPositionY] = useState(0);
   const [anchorPreset, setAnchorPreset] = useState('middle-center');
 
   // Laid-Out Images State
@@ -117,9 +114,14 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
   const [batchAssetSource, setBatchAssetSource] = useState<'assets' | 'sequence'>('assets');
   const [batchSequenceId, setBatchSequenceId] = useState('');
   const [batchTemplateId, setBatchTemplateId] = useState('');
-  const [isCreatingLaidOut, setIsCreatingLaidOut] = useState(false);
   const [createAssetId, setCreateAssetId] = useState('');
   const [createTemplateId, setCreateTemplateId] = useState('');
+
+  // Edit drawer state for laid-out image overrides
+  const [editingLaidOutId, setEditingLaidOutId] = useState<string | null>(null);
+  const [editUserScale, setEditUserScale] = useState(1);
+  const [editPositionX, setEditPositionX] = useState(0);
+  const [editPositionY, setEditPositionY] = useState(0);
 
   const templates = useMemo(() => templatesQuery.data ?? [], [templatesQuery.data]);
   const assets = useMemo(() => assetsQuery.data ?? [], [assetsQuery.data]);
@@ -148,10 +150,9 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
     setMarginLeft(0.5);
     setCropMode('fill');
     setAspectRatio('None');
-    setUserScale(1);
-    setPositionX(0);
-    setPositionY(0);
     setAnchorPreset('middle-center');
+    setPreviewAssetId('');
+    setPreviewLaidOutImageId(null);
   };
 
   const loadTemplateIntoForm = (template: ImageLayoutTemplate) => {
@@ -170,9 +171,6 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
     setMarginBottom(settings.margin_bottom_in ?? 0.5);
     setMarginLeft(settings.margin_left_in ?? 0.5);
     setCropMode(settings.crop_to_fill ? 'fill' : 'fit');
-    setUserScale(settings.user_scale ?? 1);
-    setPositionX(settings.position_x ?? 0);
-    setPositionY(settings.position_y ?? 0);
     setAnchorPreset(settings.anchor_preset ?? 'middle-center');
 
     // Check if margins are uniform
@@ -210,9 +208,6 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
       margin_left_in: uniformMargins ? marginAll : marginLeft,
       crop_to_fill: cropMode === 'fill',
       crop_ratio: ASPECT_RATIOS[aspectRatio],
-      user_scale: userScale,
-      position_x: positionX,
-      position_y: positionY,
       units: 'normalized',
       anchor_preset: anchorPreset,
       export: {
@@ -287,6 +282,108 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
     setUniformMargins(checked);
     if (checked) {
       setMarginAll(marginTop);
+    }
+  };
+
+  const handleOrientationChange = (newOrientation: 'portrait' | 'landscape') => {
+    if (orientation === newOrientation) return;
+    // Swap width and height when switching orientation
+    const temp = paperWidth;
+    setPaperWidth(paperHeight);
+    setPaperHeight(temp);
+    setOrientation(newOrientation);
+  };
+
+  // Auto-select first template when templates load
+  React.useEffect(() => {
+    if (templates.length > 0 && !createTemplateId) {
+      setCreateTemplateId(templates[0]!.id);
+    }
+  }, [templates, createTemplateId]);
+
+  // Auto-select first asset for preview when template editor opens
+  React.useEffect(() => {
+    if ((isCreating || editingTemplate) && assets.length > 0 && !previewAssetId) {
+      setPreviewAssetId(assets[0]!.id);
+    }
+  }, [isCreating, editingTemplate, assets, previewAssetId]);
+
+  // Edit drawer handlers
+  const handleEditLaidOut = (image: LaidOutImage) => {
+    setEditingLaidOutId(image.id);
+    const overrides = (image.overrides ?? {}) as Partial<ImageLayoutViewportSettings>;
+    setEditUserScale(overrides.user_scale ?? 1);
+    setEditPositionX(overrides.position_x ?? 0);
+    setEditPositionY(overrides.position_y ?? 0);
+  };
+
+  const handleSaveEdit = async () => {
+    if (!editingLaidOutId) return;
+    await updateLaidOutImage({
+      id: editingLaidOutId,
+      overrides: {
+        user_scale: editUserScale,
+        position_x: editPositionX,
+        position_y: editPositionY,
+      },
+    }).unwrap();
+    setEditingLaidOutId(null);
+  };
+
+  // Helper to get preview URL for laid-out images
+  const getLaidOutImagePreviewUrl = (imageId: string, variant: 'thumbnail' | 'full' | 'combined' = 'thumbnail') => {
+    const params = new URLSearchParams();
+    if (variant) {
+      params.set('variant', variant);
+    }
+    const query = params.toString();
+    const suffix = query ? `?${query}` : '';
+    return `/api/laid-out-images/${encodeURIComponent(imageId)}/preview${suffix}`;
+  };
+
+  // Create/update preview laid-out image when asset is selected
+  const handleUpdatePreview = async () => {
+    if (!previewAssetId) {
+      setPreviewLaidOutImageId(null);
+      return;
+    }
+
+    // Find if we already have a preview laid-out image for this asset
+    const existingPreview = laidOutImages.find(
+      (img) => img.asset_id === previewAssetId && img.id === previewLaidOutImageId
+    );
+
+    const settings = buildSettingsFromForm();
+
+    try {
+      if (existingPreview) {
+        // Update existing preview with new settings as overrides
+        await updateLaidOutImage({
+          id: existingPreview.id,
+          overrides: settings as Partial<ImageLayoutViewportSettings>,
+        }).unwrap();
+      } else {
+        // Create new preview laid-out image
+        // First, we need a template to work with
+        // If editing existing template, use that; otherwise use first available or create temp
+        let templateId = editingTemplate?.id;
+        
+        if (!templateId && templates.length > 0) {
+          templateId = templates[0]!.id;
+        }
+
+        if (templateId) {
+          const result = await createLaidOutImage({
+            projectId,
+            assetId: previewAssetId,
+            templateId: templateId,
+            overrides: settings as Partial<ImageLayoutViewportSettings>,
+          }).unwrap();
+          setPreviewLaidOutImageId(result.id);
+        }
+      }
+    } catch (err) {
+      console.error('Failed to create/update preview:', err);
     }
   };
 
@@ -477,7 +574,7 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
                         <div className="flex space-x-3">
                           <button
                             type="button"
-                            onClick={() => setOrientation('portrait')}
+                            onClick={() => handleOrientationChange('portrait')}
                             className={`flex-1 py-2 px-4 rounded-md border-2 transition-all ${
                               orientation === 'portrait'
                                 ? 'border-primary-600 bg-primary-50 text-primary-900'
@@ -488,7 +585,7 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
                           </button>
                           <button
                             type="button"
-                            onClick={() => setOrientation('landscape')}
+                            onClick={() => handleOrientationChange('landscape')}
                             className={`flex-1 py-2 px-4 rounded-md border-2 transition-all ${
                               orientation === 'landscape'
                                 ? 'border-primary-600 bg-primary-50 text-primary-900'
@@ -639,44 +736,17 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
 
                     <hr className="border-gray-200" />
 
-                    {/* Position & Scale */}
+                    {/* Anchor Preset */}
                     <div className="space-y-4">
                       <h4 className="text-sm font-semibold text-gray-700 uppercase tracking-wide">
-                        Position & Scale
+                        Default Anchor Position
                       </h4>
 
                       <AnchorGrid value={anchorPreset} onChange={setAnchorPreset} />
 
-                      <SliderInput
-                        label="User Scale"
-                        value={userScale}
-                        onChange={setUserScale}
-                        min={0.5}
-                        max={2}
-                        step={0.05}
-                        unit="×"
-                      />
-
-                      <div className="grid grid-cols-2 gap-3">
-                        <SliderInput
-                          label="Position X"
-                          value={positionX}
-                          onChange={setPositionX}
-                          min={-1}
-                          max={1}
-                          step={0.01}
-                          unit="norm"
-                        />
-                        <SliderInput
-                          label="Position Y"
-                          value={positionY}
-                          onChange={setPositionY}
-                          min={-1}
-                          max={1}
-                          step={0.01}
-                          unit="norm"
-                        />
-                      </div>
+                      <p className="text-xs text-gray-500 mt-2">
+                        This sets the default anchor position for images. Fine-tune position and scale per image when editing laid-out images.
+                      </p>
                     </div>
 
                     {/* Submit Buttons */}
@@ -698,7 +768,7 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
                     </div>
                   </div>
 
-                  {/* Right: Live Preview */}
+                  {/* Right: Live Backend Preview */}
                   <div className="space-y-4">
                     <div>
                       <label className="block text-sm font-medium text-gray-700 mb-2">
@@ -716,45 +786,70 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
                           </option>
                         ))}
                       </select>
+                      {previewAssetId && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          className="w-full mt-2"
+                          onClick={handleUpdatePreview}
+                        >
+                          🔄 Update Preview
+                        </Button>
+                      )}
                     </div>
 
                     {/* Preview Panel */}
                     <div className="border-2 border-gray-300 rounded-lg p-6 bg-gray-50 min-h-[500px] flex flex-col items-center justify-center">
-                      {previewAsset ? (
-                        <>
-                          <div className="bg-white border-2 border-gray-400 shadow-lg" style={{ 
-                            width: `${Math.min(400, (paperWidth / Math.max(paperWidth, paperHeight)) * 400)}px`,
-                            height: `${Math.min(400, (paperHeight / Math.max(paperWidth, paperHeight)) * 400)}px`,
-                            padding: uniformMargins
-                              ? `${(marginAll / paperHeight) * 100}%`
-                              : `${(marginTop / paperHeight) * 100}% ${(marginRight / paperWidth) * 100}% ${(marginBottom / paperHeight) * 100}% ${(marginLeft / paperWidth) * 100}%`,
-                          }}>
-                            <div className="w-full h-full bg-gray-100 flex items-center justify-center overflow-hidden">
-                              <img
-                                src={previewAsset.url ?? `/projects/${projectId}/images/${previewAsset.filename}`}
-                                alt={previewAsset.filename}
-                                className="max-w-full max-h-full object-contain"
-                                style={{
-                                  transform: `scale(${userScale})`,
-                                }}
-                              />
+                      {previewAssetId && previewLaidOutImageId ? (
+                        <div className="w-full">
+                          <div className="bg-white border-2 border-gray-400 shadow-lg mb-4 flex items-center justify-center p-4">
+                            <img
+                              key={previewLaidOutImageId}
+                              src={getLaidOutImagePreviewUrl(previewLaidOutImageId, 'full')}
+                              alt="Backend-rendered preview"
+                              className="max-w-full max-h-96 object-contain"
+                              onError={(e) => {
+                                const target = e.target as HTMLImageElement;
+                                target.style.display = 'none';
+                                target.parentElement!.innerHTML = '<div class="text-gray-400 text-center p-8"><div class="text-4xl mb-2">⏳</div><div class="text-sm">Rendering preview...</div><div class="text-xs mt-2">This may take a moment</div></div>';
+                              }}
+                            />
+                          </div>
+                          <div className="text-sm text-gray-600 space-y-2">
+                            <div className="flex justify-between">
+                              <span>Paper:</span>
+                              <span className="font-medium">
+                                {paperWidth}" × {paperHeight}" @ {dpi} DPI
+                              </span>
+                            </div>
+                            <div className="flex justify-between">
+                              <span>Canvas:</span>
+                              <span className="font-medium">
+                                {Math.round((orientation === 'portrait' ? paperWidth : paperHeight) * dpi)} ×{' '}
+                                {Math.round((orientation === 'portrait' ? paperHeight : paperWidth) * dpi)} px
+                              </span>
+                            </div>
+                            <div className="flex justify-between">
+                              <span>Mode:</span>
+                              <span className="font-medium capitalize">{cropMode}</span>
                             </div>
                           </div>
-                          <div className="mt-4 text-sm text-gray-600 text-center">
-                            <p className="font-medium">{previewAsset.filename}</p>
-                            <p className="text-xs mt-1">
-                              Canvas: {Math.round((orientation === 'portrait' ? paperWidth : paperHeight) * dpi)} ×{' '}
-                              {Math.round((orientation === 'portrait' ? paperHeight : paperWidth) * dpi)} px
-                            </p>
-                            <p className="text-xs text-gray-500">
-                              Content area after margins with {userScale}× scale
-                            </p>
+                          <div className="mt-4 p-3 bg-green-50 border border-green-200 rounded text-xs text-green-800">
+                            <strong>✓ Backend-Rendered:</strong> This preview shows the exact
+                            output computed by the server using your template settings.
                           </div>
-                        </>
+                        </div>
                       ) : (
                         <div className="text-center text-gray-400">
                           <div className="text-6xl mb-4">📐</div>
-                          <p className="text-sm">Select an asset to preview the template</p>
+                          <p className="text-sm mb-2">
+                            {previewAssetId
+                              ? 'Click "Update Preview" to see the backend-rendered result'
+                              : 'Select an asset above to preview this template'}
+                          </p>
+                          <div className="mt-4 text-xs text-gray-500 max-w-xs">
+                            All layout computation happens server-side using the backend algorithms
+                          </div>
                         </div>
                       )}
                     </div>
@@ -777,86 +872,73 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
               Apply templates to assets to create production-ready layouts
             </p>
           </div>
-          <Button
-            onClick={() => {
-              setIsCreatingLaidOut(!isCreatingLaidOut);
-              setCreateAssetId('');
-              setCreateTemplateId('');
-            }}
-            variant={isCreatingLaidOut ? 'secondary' : 'primary'}
-          >
-            {isCreatingLaidOut ? 'Cancel' : '+ Create Laid-Out Image'}
-          </Button>
         </div>
 
-        {/* Create Form */}
-        {isCreatingLaidOut && (
-          <Card className="mb-6">
-            <CardHeader>
-              <h3 className="text-lg font-semibold text-gray-900">Create New Laid-Out Image</h3>
-            </CardHeader>
-            <CardBody>
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  if (!createAssetId || !createTemplateId) {
-                    alert('Select both asset and template');
-                    return;
-                  }
-                  await createLaidOutImage({
-                    projectId,
-                    assetId: createAssetId,
-                    templateId: createTemplateId,
-                  }).unwrap();
-                  setIsCreatingLaidOut(false);
-                  setCreateAssetId('');
-                  setCreateTemplateId('');
-                }}
-                className="grid md:grid-cols-3 gap-4"
-              >
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">Asset</label>
-                  <select
-                    value={createAssetId}
-                    onChange={(e) => setCreateAssetId(e.target.value)}
-                    className="w-full border border-gray-300 rounded-md px-3 py-2 focus:border-primary-500 focus:ring-1 focus:ring-primary-500"
-                    required
-                  >
-                    <option value="">Select asset...</option>
-                    {assets.map((asset) => (
-                      <option key={asset.id} value={asset.id}>
-                        {asset.filename}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+        {/* Create Form - Always visible */}
+        <Card className="mb-6">
+          <CardHeader>
+            <h3 className="text-lg font-semibold text-gray-900">Create New Laid-Out Image</h3>
+          </CardHeader>
+          <CardBody>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!createAssetId || !createTemplateId) {
+                  alert('Select both asset and template');
+                  return;
+                }
+                await createLaidOutImage({
+                  projectId,
+                  assetId: createAssetId,
+                  templateId: createTemplateId,
+                }).unwrap();
+                setCreateAssetId('');
+                // Keep createTemplateId selected for convenience
+              }}
+              className="grid md:grid-cols-3 gap-4"
+            >
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">Asset</label>
+                <select
+                  value={createAssetId}
+                  onChange={(e) => setCreateAssetId(e.target.value)}
+                  className="w-full border border-gray-300 rounded-md px-3 py-2 focus:border-primary-500 focus:ring-1 focus:ring-primary-500"
+                  required
+                >
+                  <option value="">Select asset...</option>
+                  {assets.map((asset) => (
+                    <option key={asset.id} value={asset.id}>
+                      {asset.filename}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">Template</label>
-                  <select
-                    value={createTemplateId}
-                    onChange={(e) => setCreateTemplateId(e.target.value)}
-                    className="w-full border border-gray-300 rounded-md px-3 py-2 focus:border-primary-500 focus:ring-1 focus:ring-primary-500"
-                    required
-                  >
-                    <option value="">Select template...</option>
-                    {templates.map((tpl) => (
-                      <option key={tpl.id} value={tpl.id}>
-                        {tpl.name} ({tpl.scope})
-                      </option>
-                    ))}
-                  </select>
-                </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">Template</label>
+                <select
+                  value={createTemplateId}
+                  onChange={(e) => setCreateTemplateId(e.target.value)}
+                  className="w-full border border-gray-300 rounded-md px-3 py-2 focus:border-primary-500 focus:ring-1 focus:ring-primary-500"
+                  required
+                >
+                  <option value="">Select template...</option>
+                  {templates.map((tpl) => (
+                    <option key={tpl.id} value={tpl.id}>
+                      {tpl.name} ({tpl.scope})
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-                <div className="flex items-end">
-                  <Button type="submit" className="w-full">
-                    Create
-                  </Button>
-                </div>
-              </form>
-            </CardBody>
-          </Card>
-        )}
+              <div className="flex items-end">
+                <Button type="submit" className="w-full">
+                  Create
+                </Button>
+              </div>
+            </form>
+          </CardBody>
+        </Card>
 
         {/* Batch Apply Section */}
         <Card className="mb-6">
@@ -949,15 +1031,24 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
                   }`}
                 >
                   <CardBody className="space-y-3">
-                    {/* Thumbnail Preview */}
-                    <div className="aspect-[4/3] bg-gray-100 rounded overflow-hidden flex items-center justify-center">
-                      {asset && (
-                        <img
-                          src={asset.url ?? `/projects/${projectId}/images/${asset.filename}`}
-                          alt={asset.filename}
-                          className="max-w-full max-h-full object-contain"
-                        />
-                      )}
+                    {/* Backend-Rendered Preview */}
+                    <div className="aspect-[4/3] bg-gray-100 rounded overflow-hidden flex items-center justify-center border border-gray-200">
+                      <img
+                        src={getLaidOutImagePreviewUrl(image.id)}
+                        alt={asset?.filename ?? 'Laid out image'}
+                        className="w-full h-full object-cover"
+                        onError={(e) => {
+                          // Fallback to raw asset if preview not available
+                          const target = e.target as HTMLImageElement;
+                          if (asset) {
+                            target.src = asset.url ?? `/projects/${projectId}/images/${asset.filename}`;
+                            target.className = 'max-w-full max-h-full object-contain';
+                          } else {
+                            target.style.display = 'none';
+                            target.parentElement!.innerHTML = '<div class="text-gray-400 text-center"><div class="text-2xl mb-2">📐</div><div class="text-xs">Preview rendering...</div></div>';
+                          }
+                        }}
+                      />
                     </div>
 
                     <div>
@@ -975,8 +1066,7 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
                         variant="secondary"
                         onClick={(e) => {
                           e.stopPropagation();
-                          // TODO: Open edit drawer
-                          alert('Edit drawer not yet implemented');
+                          handleEditLaidOut(image);
                         }}
                       >
                         Edit
@@ -1009,7 +1099,141 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
           )}
         </div>
       </div>
+
+      {/* ═══ EDIT DRAWER for Laid-Out Image Overrides ═══ */}
+      {editingLaidOutId && (() => {
+        const editingImage = laidOutImages.find((img) => img.id === editingLaidOutId);
+        const editingAsset = editingImage ? assets.find((a) => a.id === editingImage.asset_id) : null;
+        const editingTemplate = editingImage ? templates.find((t) => t.id === editingImage.template_id) : null;
+        
+        return (
+          <div className="fixed inset-0 bg-black bg-opacity-50 z-50 flex items-end">
+            <Card className="w-full max-h-[70vh] overflow-y-auto shadow-2xl border-t-4 border-primary-500 rounded-t-xl">
+              <CardHeader>
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-xl font-semibold text-gray-900">Edit Laid-Out Image</h3>
+                    {editingAsset && (
+                      <p className="text-sm text-gray-500 mt-1">
+                        {editingAsset.filename} • {editingTemplate?.name ?? 'Unknown Template'}
+                      </p>
+                    )}
+                  </div>
+                  <Button variant="secondary" size="sm" onClick={() => setEditingLaidOutId(null)}>
+                    ✕ Close
+                  </Button>
+                </div>
+              </CardHeader>
+              <CardBody>
+                <div className="grid lg:grid-cols-2 gap-6">
+                  {/* Left: Backend-Rendered Preview */}
+                  <div className="bg-gray-50 p-6 rounded-lg flex items-center justify-center min-h-[400px]">
+                    {editingImage ? (
+                      <div className="text-center w-full">
+                        <div className="bg-white border-2 border-gray-400 shadow-lg mb-4 inline-block max-w-full">
+                          <img
+                            key={`${editingImage.id}-${editUserScale}-${editPositionX}-${editPositionY}`}
+                            src={getLaidOutImagePreviewUrl(editingImage.id, 'full')}
+                            alt="Preview with overrides"
+                            className="max-w-sm max-h-80 object-contain"
+                            onError={(e) => {
+                              const target = e.target as HTMLImageElement;
+                              target.style.display = 'none';
+                              target.parentElement!.innerHTML = '<div class="text-gray-400 text-center p-8"><div class="text-4xl mb-2">⏳</div><div class="text-sm">Rendering preview...</div><div class="text-xs mt-2">Save changes to see updated preview</div></div>';
+                            }}
+                          />
+                        </div>
+                        <p className="text-xs text-gray-500">
+                          Backend-rendered preview • Scale: {editUserScale.toFixed(2)}×
+                        </p>
+                        <p className="text-xs text-gray-400 mt-1">
+                          Save changes to see updated preview
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="text-gray-400">
+                        <div className="text-4xl mb-2">📐</div>
+                        <p className="text-sm">Loading...</p>
+                      </div>
+                    )}
+                  </div>
+                  
+                  {/* Right: Override Controls */}
+                  <div className="space-y-6">
+                    <div>
+                      <h4 className="text-sm font-semibold text-gray-700 uppercase tracking-wide mb-4">
+                        Image-Specific Overrides
+                      </h4>
+                      <p className="text-sm text-gray-600 mb-4">
+                        Fine-tune position and scale for this specific image without changing the template.
+                      </p>
+                    </div>
+
+                    <SliderInput
+                      label="User Scale"
+                      value={editUserScale}
+                      onChange={setEditUserScale}
+                      min={0.5}
+                      max={2}
+                      step={0.05}
+                      unit="×"
+                    />
+                    
+                    <div className="grid grid-cols-2 gap-3">
+                      <SliderInput
+                        label="Position X"
+                        value={editPositionX}
+                        onChange={setEditPositionX}
+                        min={-1}
+                        max={1}
+                        step={0.01}
+                        unit="norm"
+                      />
+                      <SliderInput
+                        label="Position Y"
+                        value={editPositionY}
+                        onChange={setEditPositionY}
+                        min={-1}
+                        max={1}
+                        step={0.01}
+                        unit="norm"
+                      />
+                    </div>
+
+                    <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">
+                      <p className="text-xs text-blue-800">
+                        <strong>Tip:</strong> These overrides only affect this laid-out image. 
+                        The template settings remain unchanged for other images.
+                      </p>
+                    </div>
+                    
+                    <div className="flex justify-end space-x-3 pt-4">
+                      <Button 
+                        variant="secondary" 
+                        onClick={() => {
+                          setEditingLaidOutId(null);
+                          // Reset to original values
+                          if (editingImage) {
+                            const overrides = (editingImage.overrides ?? {}) as Partial<ImageLayoutViewportSettings>;
+                            setEditUserScale(overrides.user_scale ?? 1);
+                            setEditPositionX(overrides.position_x ?? 0);
+                            setEditPositionY(overrides.position_y ?? 0);
+                          }
+                        }}
+                      >
+                        Cancel
+                      </Button>
+                      <Button onClick={handleSaveEdit}>
+                        Save Changes
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              </CardBody>
+            </Card>
+          </div>
+        );
+      })()}
     </div>
   );
 };
-
