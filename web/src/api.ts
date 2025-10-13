@@ -232,6 +232,21 @@ export const api = createApi({
       transformResponse: (response: { project: Project }) => response.project,
       invalidatesTags: [{ type: 'Project', id: 'LIST' }],
     }),
+    updateProject: builder.mutation<
+      Project,
+      { id: string; name?: string; description?: string }
+    >({
+      query: ({ id, ...body }) => ({
+        url: `/projects/${encodeURIComponent(id)}`,
+        method: 'PATCH',
+        body,
+      }),
+      transformResponse: (response: { project: Project }) => response.project,
+      invalidatesTags: (_result, _error, { id }) => [
+        { type: 'Project', id },
+        { type: 'Project', id: 'LIST' },
+      ],
+    }),
     deleteProject: builder.mutation<void, { id: string }>({
       query: ({ id }) => ({ url: `/projects/${encodeURIComponent(id)}`, method: 'DELETE' }),
       invalidatesTags: (_result, _error, { id }) => [
@@ -1004,6 +1019,7 @@ export const api = createApi({
 export const {
   useGetProjectsQuery,
   useCreateProjectMutation,
+  useUpdateProjectMutation,
   useDeleteProjectMutation,
   useGetAssetsQuery,
   useUploadAssetsMutation,

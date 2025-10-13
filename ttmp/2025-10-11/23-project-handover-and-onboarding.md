@@ -52,15 +52,14 @@ See also: `ttmp/2025-10-10/index.md` for the codebase index and orientation.
 ## 5. What Was Recently Implemented
 - Stage A (Page-level rendering – 2A):
   - Added `PageLayoutSettings` and renderer (`renderer.RenderPage`) with crop from `imagelayout.ViewportResult.SourceRect`, scaling into `ContentRectPx`, split for spreads, optional borders.
-  - Service `PagesService.RenderPage` writes PNG variants under `projects/{project}/pages/{page}/` and stores variant paths JSON (`ResultJSON`).
-  - Preview endpoint now streams variant PNGs and sets `ETag/Last-Modified` for caching.
-  - Unit tests for renderer crop and spread splits.
+  - `PagesService.RenderPage` writes PNG variants under `projects/{project}/pages/{page}/` and records variant metadata (`ResultJSON`). Preview endpoint streams PNGs with caching headers.
+  - Workflow CLI gained `laid-out-pages render`, surfacing file paths for downstream scripting.
 - Stage C (Imposition & Export):
-  - Implemented `ImpositionService.ImposeZine` to load YAML presets (seeded to `presets/`), read rendered page variants, generate sheet images via `ZineLayout.CreateOutputImage`.
-  - Implemented `pkg/export/pdf.go` and CLI/HTTP export paths:
-    - HTTP: `GET /api/zines/{id}/export?preset=10_8_sheet_zine&dpi=300` streams a PDF.
-    - CLI: `workflow zines export --data-root <root> --zine-id <id> --preset 10_8_sheet_zine --out out.pdf --dpi 300`.
-  - Smoke-tested end-to-end; sample PDF saved and validated.
+  - Implemented `ImpositionService.ImposeZine` + `pkg/export/pdf.go`, enabling both HTTP (`/api/zines/{id}/export`) and workflow CLI (`workflow zines export ...`) PDFs.
+  - Preset seeding documented for workflow runs (copy from `examples/tests/10_8_sheet_zine.yaml`).
+- Serverless workflow coverage:
+  - New verbs land for projects, assets, image layout templates, laid-out images, image/layout sequences, page templates/pages, and zines. Full inventory lives in `ttmp/2025-10-11/22-cli-verbs-inventory-and-mapping.md`.
+  - Updated E2E script (`ttmp/2025-10-11/21-end-to-end-cli-test-plan.md`) exercises the entire pipeline without the HTTP server.
 
 See change logs/specs:
 - `ttmp/2025-10-10/07-phase2-backend-and-ui-progress-changelog.md`
@@ -71,11 +70,11 @@ See change logs/specs:
 - `ttmp/2025-10-11/22-cli-verbs-inventory-and-mapping.md`
 
 ## 6. How to Run and Test Quickly
-- Start server:
+- Server run:
   - `go run ./cmd/zine-layout serve --data-root ./data --addr :8088`
-- End-to-end CLI test (creates and reuses JSON outputs):
-  - Follow `ttmp/2025-10-11/21-end-to-end-cli-test-plan.md`. It generates images, creates project/assets/templates, renders pages, creates a zine, and exports PDFs (HTTP + CLI), saving JSON state to `./tmp-e2e/*.json`.
-- Health/Preview checks:
+- Workflow-only E2E:
+  - Follow `ttmp/2025-10-11/21-end-to-end-cli-test-plan.md`. It generates images, creates project/assets/templates, renders pages, assembles a zine, and exports a PDF entirely through `workflow` verbs. Remember to copy needed presets into `<data-root>/presets/` before calling `workflow zines export`.
+- Optional HTTP smoke:
   - `curl -sS http://localhost:8088/api/health`
   - `curl -sS http://localhost:8088/api/laid-out-pages/<PAGE_ID>/preview?variant=thumbnail -o thumb.png`
 
@@ -83,7 +82,7 @@ See change logs/specs:
 - API verbs (require server): `cmd/zine-layout/cmds/api/*`
   - Projects, Assets (uploads/list), Image Layout Templates, Laid-Out Images, Image/Layout Sequences
 - Workflow verbs (direct DB/services): `cmd/zine-layout/cmds/workflow/*`
-  - Page Templates, Laid-Out Pages (incl. `render`), Zines (`create`, `set-pages`, `export`)
+  - Projects, Assets (`create`, `list`, `delete`), Image Layout Templates, Laid-Out Images, Page Templates, Laid-Out Pages (incl. `render`), Image/Layout Sequences, Zines (`create`, `set-pages`, `export`)
 - Inventory and mappings with flags/files: `ttmp/2025-10-11/22-cli-verbs-inventory-and-mapping.md`
 
 ## 8. Data Layout & Presets
@@ -94,10 +93,10 @@ See change logs/specs:
 - Preset example: `examples/tests/10_8_sheet_zine.yaml` (copied into data root)
 
 ## 9. Known Gaps / Next Steps
-- CLI coverage (serverless) missing for: Projects, Assets, Image Layout Templates, Laid-Out Images, Image/Layout Sequences. See proposals in `22-cli-verbs-inventory-and-mapping.md`.
 - Frontend: wire Page/Zine tabs to live data & page thumbnails; fix listed UX issues.
 - Garbage collect stale page render files upon updates.
 - More tests: services (`pages`, `imposition`), HTTP handlers, CLI integration.
+- Consider workflow niceties (e.g., asset recycle bin, project rename prompts) once higher-priority UI tasks are complete.
 
 ## 10. Handover Checklist
 - Read: `ttmp/2025-10-10/index.md` (index), `19-phase3-focused-roadmap.md` (plan), `20-imposition-and-pdf-export-context.md` (Stage C details), `21-end-to-end-cli-test-plan.md` (steps), `22-cli-verbs-inventory-and-mapping.md` (verbs/flags/mapping).

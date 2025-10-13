@@ -5,11 +5,12 @@
 ---
 
 ## 1. Current Status Snapshot
-- **Phase 3 REST APIs**: Already live (`pkg/serve/page_templates_routes.go`, `pkg/serve/laid_out_pages_routes.go`, `pkg/serve/zines_routes.go`). Earlier guidance in `ttmp/2025-10-11/13-phase3-and-phase4-implementation-guide.md` that these need to be written is outdated; rely on the confirmed analysis in `ttmp/2025-10-11/15-phase3-api-status-and-discrepancies.md`.
-- **Repositories & services**: CRUD flows exist (`pkg/services/pages.go` and `pkg/services/zines.go`). Rendering hooks still return `ErrPageRendererNotImplemented`.
-- **Image layout math**: Implemented in `pkg/imagelayout/engine/engine.go`; use it (do not port TS logic).
-- **Imposition**: `pkg/zinelayout` already handles sheet assembly from YAML presets (`ttmp/2025-10-11/17-zinelayout-imposition-integration.md`). Treat this as reusable infrastructure.
-- **Frontend**: Tabs and RTK Query hooks are scaffolded, but Page/Zine tabs still use placeholder data (`web/src/views/tabs/PageLayoutsTab.tsx`, `web/src/views/tabs/ZineTab.tsx`). Image Layouts tab has a set of UX defects documented in `ttmp/2025-10-11/18-fixes-for-image-layouts-tab-issues.md`.
+- **REST APIs**: Stable for Phase 3 (`pkg/serve/page_templates_routes.go`, `pkg/serve/laid_out_pages_routes.go`, `pkg/serve/zines_routes.go`). The guidance in `ttmp/2025-10-11/13-phase3-and-phase4-implementation-guide.md` that they are TODO is obsolete—keep trusting `ttmp/2025-10-11/15-phase3-api-status-and-discrepancies.md`.
+- **Services**: Page rendering + zine export are implemented (`pkg/services/pages.go`, `pkg/services/zines.go`, `pkg/services/imposition.go`), including PNG variants on disk and PDF generation via `pkg/export/pdf.go`.
+- **Workflow CLI**: Full serverless coverage landed. New verbs span projects, assets, image layout templates, laid-out images, sequences, page templates, pages, and zines; see the updated inventory in `ttmp/2025-10-11/22-cli-verbs-inventory-and-mapping.md`.
+- **Image layout math**: Already consolidated in `pkg/imagelayout/engine/engine.go`; no TS porting required.
+- **Imposition**: `pkg/zinelayout` + `pkg/services/imposition.go` handle sheet assembly via YAML presets. Remember to seed presets into a workflow data root (`examples/tests/10_8_sheet_zine.yaml`) when running without the server.
+- **Frontend**: Tabs still rely on placeholder data until RTK wiring is completed (`web/src/views/tabs/PageLayoutsTab.tsx`, `ZineTab.tsx`). Image Layouts tab issues remain (`ttmp/2025-10-11/18-fixes-for-image-layouts-tab-issues.md`).
 
 > **Mismatch to watch:** `ttmp/2025-10-11/13-phase3-and-phase4-implementation-guide.md` lists REST endpoints as TODO; ignore those steps and instead focus on rendering, frontend wiring, and export path. This document replaces the verbose instructions with an up-to-date action plan.
 
@@ -75,7 +76,7 @@
 
 6. **CLI verbs.**  
    - Follow the Glazed command patterns documented in `ttmp/2025-10-10/index.md` (“CLI verbs should use Glazed, directories follow verb groups, one file per verb”).  
-   - Added `workflow laid-out-pages render` to print variant paths for a page.
+   - Added `workflow laid-out-pages render` to print variant paths for a page and updated `workflow laid-out-pages get` to surface render metadata through the service helper.
 
 ### Stage B – Frontend Alignment
 1. **PageLayoutsTab real data.**  
@@ -104,18 +105,14 @@
    - Return sheet images + metadata (sizes, positions) for downstream export.
 
 2. **Export formats.**  
-   - Next: implement `pkg/export/pdf.go` to generate a single PDF: each imposed sheet → PDF page.  
-   - Provide CLI: `go run ./cmd/zine-layout workflow zines export --data-root ... --zine-id ... --preset ...`.
+   - Done: `pkg/export/pdf.go` generates single PDFs (one page per imposed sheet).  
+   - CLI verb: `workflow zines export --data-root <root> --zine-id <id> --preset <preset> --out out.pdf --dpi <dpi>` delivers the PDF locally.
 
 3. **HTTP export endpoints.**  
-   - Add `/api/zines/{id}/export?preset=...` streaming the PDF.  
-   - Consider job logging for long-running presets (future).
+   - Done: `/api/zines/{id}/export?preset=...` streams PDF bytes; follow-up improvements (job logging) remain future work.
 
 4. **CLI verbs (workflow/zines).**  
-   - Per `ttmp/2025-10-10/index.md`, place Glazed command files under `cmd/zine-layout/cmds/workflow/zines/`, keeping one verb per file (for example, `export.go` and `impose.go`).  
-   - Reuse the shared layers helpers from existing workflow verbs to expose `--project-id`, `--data-root`, `--preset`, and optional `--file` inputs.  
-   - Register the verb group in the workflow root so `go run ./cmd/zine-layout workflow zines ...` lists the new commands.  
-   - Mirror how `cmd/zine-layout/cmds/imagelayout/compute.go` handles spec documents when adding YAML support.
+   - Completed: verb group registered under `cmd/zine-layout/cmds/workflow/zines/` with create/set-pages/export/delete/list/get, all using shared workflow helpers.
 
 ### Stage D – Testing & Tooling
 1. **Unit tests.**  
@@ -125,7 +122,8 @@
 
 2. **CLI smoke.**  
    - Extend `scripts/run_cli_playbook.py` to cover new verbs (render page, export zine).  
-   - Document updates in `ttmp/2025-10-10/11-playbook-for-cli-testing.md`.
+   - Document updates in `ttmp/2025-10-10/11-playbook-for-cli-testing.md`.  
+   - Keep the workflow-only E2E script current (`ttmp/2025-10-11/21-end-to-end-cli-test-plan.md` now walks through projects → assets → templates → export without the HTTP server, including preset seeding notes).
 
 3. **Frontend tests.**  
    - Add component tests for PageLayoutsTab flow (creating template → page → thumbnail).  

@@ -42,7 +42,7 @@ Welcome! This guide is handed to every task runner so you can quickly locate the
   - All verbs use the **Glazed** framework (see `glazed/pkg/doc/tutorials/...` for patterns).  
   - Directory structure mirrors verb groups: each group lives in `cmd/zine-layout/cmds/<verb-group>/`, with **one Go file per verb** (e.g., `image_sequences/create.go`).  
   - API client verbs (`rest`-oriented): `cmd/zine-layout/cmds/api/*`  
-  - Workflow verbs (direct DB/service access): `cmd/zine-layout/cmds/workflow/*`  
+  - Workflow verbs (direct DB/service access): `cmd/zine-layout/cmds/workflow/*` (projects, assets, image/layout templates, laid-out images, sequences, pages, zines, export)  
   - Imagelayout tooling: `cmd/zine-layout/cmds/imagelayout/command.go`
 
 - **Frontend**  
@@ -65,6 +65,7 @@ Keep these updated as you work:
 | `09-system-specification-after-phase1-and-phase2.md` | Canonical architecture/spec. Update immediately when schemas, services, or CLI inventories change. |
 | `../2025-10-11/19-phase3-focused-roadmap.md` | Up-to-date Phase 3 plan (Stages A–D). |
 | `../2025-10-11/20-imposition-and-pdf-export-context.md` | How to finish Stage C: imposition → PDF export (symbols, commands). |
+| `../2025-10-11/21-end-to-end-cli-test-plan.md` | Workflow-only E2E walkthrough (serverless pipeline with preset seeding notes). |
 | `04-report-on-the-current-codebase-and-how-it-can-be-used-for-the-zine-layout-software.md` | Current state analysis prior to Phase 2; useful historical context. |
 | `01-algorithm-for-resizing.md`, `02-image-resizer-code.tsx`, `03-template-resize-dsl.md` | Algorithmic references for imagelayout behaviour and DSL expectations. |
 | `06-phase1-backend-and-cli-progress-changelog.md` | Phase 1 log (legacy but informative). |
@@ -92,7 +93,12 @@ Keep these updated as you work:
 
 3. **CLI smoke tests**  
    - API verbs: `go run ./cmd/zine-layout api projects list`  
-   - Workflow verbs: `go run ./cmd/zine-layout workflow page-templates list --data-root ./tmp-workflow`  
+   - Workflow verbs:  
+     ```bash
+     go run ./cmd/zine-layout workflow projects list --data-root ./tmp-workflow
+     go run ./cmd/zine-layout workflow assets list --data-root ./tmp-workflow --project-id <id>
+     go run ./cmd/zine-layout workflow zines export --data-root ./tmp-workflow --zine-id <id> --preset 10_8_sheet_zine --out /tmp/test.pdf
+     ```  
    - Imagelayout math: `go run ./cmd/zine-layout imagelayout compute --source-width 4000 --source-height 3000 --mode page --paper-width-in 8.5 --paper-height-in 11 --dpi 300`
 
 4. **Testing**  
@@ -106,7 +112,7 @@ Keep these updated as you work:
 - **SQLite migrations** are idempotent—never drop tables in `schemaSQL`; apply additive migrations only.
 - **Workflow CLI** is safe for local experiments but bypasses REST/validation; mirror important flows in the API before shipping.
 - **Documentation** is part of the deliverable. If you touch major functionality without updating `05`, `07`, and `09`, the next contributor will miss vital context.
-- **Data roots** (`--data-root`) are disposable. Create per-task directories (e.g., `tmp-workflow-test`) to keep experiments isolated.
+- **Data roots** (`--data-root`) are disposable. Create per-task directories (e.g., `tmp-workflow-test`) to keep experiments isolated. When running workflow-only exports, copy required presets into `<data-root>/presets/` (e.g. `examples/tests/10_8_sheet_zine.yaml`).
 
 ---
 
