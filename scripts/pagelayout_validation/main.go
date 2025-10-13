@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -11,16 +10,26 @@ import (
 	"image/draw"
 	"image/png"
 	"log"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
+
+	_ "embed"
 
 	"github.com/go-go-golems/zine-layout/pkg/imagelayout"
 	"github.com/go-go-golems/zine-layout/pkg/pagelayout"
 	"github.com/go-go-golems/zine-layout/pkg/pagelayout/renderer"
 	assetlib "github.com/go-go-golems/zine-layout/scripts/internal/assets"
 )
+
+//go:embed templates/report.tmpl
+var reportTemplate string
+
+//go:embed templates/report.css
+var reportCSS string
 
 type scenario struct {
 	ID           string
@@ -48,6 +57,7 @@ type runResult struct {
 	ActualHeight    int
 	Timings         []timingEntry
 	TimingJSON      string
+	Summary         string
 }
 
 type timingEntry struct {
@@ -390,7 +400,46 @@ func selectSourceImage(sc scenario, asset *assetlib.Asset) image.Image {
 
 func finalizePagelayoutResult(res runResult) runResult {
 	res.TimingJSON = marshalTimings(res.Timings)
+	res.Summary = buildSummary(res)
 	return res
+}
+
+func buildSummary(res runResult) string {
+	parts := []string{}
+	assetName := res.SourceAssetName
+	if assetName == "" {
+		assetName = "synthetic"
+	}
+	parts = append(parts, fmt.Sprintf("Asset: %s (%d×%d px)", assetName, res.Scenario.SourceWidth, res.Scenario.SourceHeight))
+
+	settings := res.Settings
+	pagePart := fmt.Sprintf("Page: %.2fx%.2f in @ %.0f dpi", settings.PageWidthIn, settings.PageHeightIn, settings.DPI)
+	if settings.PositioningMode != "" {
+		pagePart += fmt.Sprintf(", mode %s", settings.PositioningMode)
+	}
+	parts = append(parts, pagePart)
+	parts = append(parts, fmt.Sprintf("Margins: %.2f/%.2f/%.2f/%.2f in", settings.MarginTopIn, settings.MarginRightIn, settings.MarginBottomIn, settings.MarginLeftIn))
+
+	if res.Layout != nil {
+		parts = append(parts, fmt.Sprintf("Viewport target %s", formatViewportRect(*res.Layout)))
+	}
+
+	if res.ExpectedWidth > 0 && res.ExpectedHeight > 0 {
+		parts = append(parts, fmt.Sprintf("Expected: %dx%d px", res.ExpectedWidth, res.ExpectedHeight))
+	}
+	if res.ActualWidth > 0 && res.ActualHeight > 0 {
+		label := "Actual"
+		if res.ExpectedWidth != res.ActualWidth || res.ExpectedHeight != res.ActualHeight {
+			label = "Actual (mismatch)"
+		}
+		parts = append(parts, fmt.Sprintf("%s: %dx%d px", label, res.ActualWidth, res.ActualHeight))
+	}
+
+	return strings.Join(parts, " • ")
+}
+
+func formatViewportRect(v imagelayout.ViewportResult) string {
+	return fmt.Sprintf("%dx%d px", int(math.Round(v.TargetRect.W)), int(math.Round(v.TargetRect.H)))
 }
 
 type timingRow struct {
@@ -452,36 +501,31 @@ func formatDuration(d time.Duration) string {
 }
 
 func writeReport(outRoot string, results []runResult) error {
-	var buf bytes.Buffer
+	type variant struct {
+		Name string
+		Path string
+	}
 
-	buf.WriteString("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n")
-	buf.WriteString("<meta charset=\"utf-8\" />\n")
-	buf.WriteString("<title>Pagelayout Validation Report</title>\n")
-	buf.WriteString("<style>")
-	buf.WriteString(`body{font-family:system-ui, sans-serif;margin:2rem;background:#f9fafb;color:#0f172a;}
-header{margin-bottom:2rem;}
-section{margin-bottom:3rem;padding:1.5rem;border-radius:0.75rem;background:white;box-shadow:0 10px 25px rgba(15,23,42,0.08);}
-h2{margin-top:0;}
-.meta{font-size:0.95rem;color:#475569;margin-bottom:1rem;}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:1rem;margin-top:1rem;}
-figure{margin:0;background:#f1f5f9;padding:0.75rem;border-radius:0.5rem;text-align:center;}
-figure img{max-width:100%;height:auto;border-radius:0.25rem;box-shadow:0 6px 16px rgba(15,23,42,0.25);}
-code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;background:#0f172a;color:#cbd5f5;border-radius:0.5rem;padding:0.75rem;display:block;overflow-x:auto;}
-.status-ok{color:#15803d;font-weight:600;}
-.status-mismatch{color:#b91c1c;font-weight:600;}
-.error{color:#b91c1c;font-weight:600;border:1px solid rgba(185,28,28,0.2);background:#fee2e2;padding:0.75rem;border-radius:0.5rem;}
-table{width:100%;border-collapse:collapse;font-size:0.85rem;margin-top:1rem;}
-th,td{padding:0.45rem 0.6rem;text-align:left;border-bottom:1px solid rgba(148,163,184,0.35);}
-th{background:rgba(15,23,42,0.05);font-weight:600;}
-`)
-	buf.WriteString("</style>\n</head>\n<body>\n")
-	buf.WriteString("<header><h1>Pagelayout Validation</h1>")
-	buf.WriteString("<p class=\"meta\">Automated renderer scenarios executed on ")
-	buf.WriteString(template.HTMLEscapeString(time.Now().Format(time.RFC1123)))
-	buf.WriteString("</p></header>\n")
+	type templateRun struct {
+		Run          runResult
+		StatusClass  string
+		StatusLabel  string
+		TimingRows   []timingRow
+		SettingsJSON string
+		LayoutJSON   string
+		Variants     []variant
+	}
+
+	data := struct {
+		GeneratedAt string
+		CSS         template.CSS
+		Runs        []templateRun
+	}{
+		GeneratedAt: time.Now().Format(time.RFC3339),
+		CSS:         template.CSS(reportCSS),
+	}
 
 	for _, res := range results {
-		buf.WriteString("<section>\n")
 		statusClass := "status-ok"
 		statusLabel := "✓ canvas size matches expected"
 		if res.Error != nil || res.ExpectedWidth != res.ActualWidth || res.ExpectedHeight != res.ActualHeight {
@@ -492,98 +536,50 @@ th{background:rgba(15,23,42,0.05);font-weight:600;}
 			statusLabel = "✗ scenario failed"
 		}
 
-		buf.WriteString(fmt.Sprintf("<h2 id=\"%s\">%s</h2>\n",
-			template.HTMLEscapeString(res.Scenario.ID),
-			template.HTMLEscapeString(res.Scenario.Name)))
-		buf.WriteString("<p class=\"meta\">")
-		buf.WriteString(template.HTMLEscapeString(res.Scenario.Description))
-		buf.WriteString("</p>\n")
-		buf.WriteString(fmt.Sprintf("<p class=\"%s\">%s</p>\n", statusClass, template.HTMLEscapeString(statusLabel)))
-
-		if res.Error != nil {
-			buf.WriteString("<div class=\"error\">")
-			buf.WriteString(template.HTMLEscapeString(res.ErrorMessage))
-			buf.WriteString("</div>\n")
-			buf.WriteString("</section>\n")
-			continue
-		}
-
-		buf.WriteString("<ul class=\"meta\">\n")
-		buf.WriteString(fmt.Sprintf("<li>Source image: %dx%d px</li>\n", res.Scenario.SourceWidth, res.Scenario.SourceHeight))
-		if res.SourceAssetName != "" {
-			buf.WriteString(fmt.Sprintf("<li>Asset: %s</li>\n", template.HTMLEscapeString(res.SourceAssetName)))
-			if res.SourceAssetPath != "" {
-				buf.WriteString(fmt.Sprintf("<li>Asset path: %s</li>\n", template.HTMLEscapeString(res.SourceAssetPath)))
+		var variants []variant
+		if len(res.OutputPaths) > 0 {
+			names := make([]string, 0, len(res.OutputPaths))
+			for name := range res.OutputPaths {
+				names = append(names, name)
+			}
+			sort.Strings(names)
+			for _, name := range names {
+				variants = append(variants, variant{Name: name, Path: res.OutputPaths[name]})
 			}
 		}
-		buf.WriteString(fmt.Sprintf("<li>Canvas: expected %dx%d px · actual %dx%d px</li>\n",
-			res.ExpectedWidth, res.ExpectedHeight, res.ActualWidth, res.ActualHeight))
-		buf.WriteString("</ul>\n")
-
-		timingRows := toTimingRows(res.Timings)
-		if len(timingRows) > 0 {
-			buf.WriteString("<h3>Timings</h3>\n")
-			buf.WriteString("<table><thead><tr><th>Step</th><th>Duration</th></tr></thead><tbody>\n")
-			for _, row := range timingRows {
-				buf.WriteString(fmt.Sprintf("<tr><td>%s</td><td>%s</td></tr>\n",
-					template.HTMLEscapeString(row.Label),
-					template.HTMLEscapeString(row.Duration)))
-			}
-			buf.WriteString("</tbody></table>\n")
-			if res.TimingJSON != "" {
-				buf.WriteString("<pre>")
-				buf.WriteString(template.HTMLEscapeString(res.TimingJSON))
-				buf.WriteString("</pre>\n")
-			}
-		}
-
-		if res.SourceImage != "" {
-			caption := fmt.Sprintf("Source image (%dx%d px)", res.Scenario.SourceWidth, res.Scenario.SourceHeight)
-			if res.SourceAssetName != "" {
-				caption = fmt.Sprintf("%s · asset: %s", caption, res.SourceAssetName)
-			}
-			buf.WriteString("<figure class=\"source-image\">\n")
-			buf.WriteString(fmt.Sprintf("<img src=\"%s\" alt=\"Source image\" />\n", template.HTMLEscapeString(res.SourceImage)))
-			buf.WriteString(fmt.Sprintf("<figcaption>%s</figcaption>\n", template.HTMLEscapeString(caption)))
-			buf.WriteString("</figure>\n")
-		}
-
-		buf.WriteString("<div class=\"grid\">\n")
-		keys := make([]string, 0, len(res.OutputPaths))
-		for k := range res.OutputPaths {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, name := range keys {
-			buf.WriteString("<figure>")
-			buf.WriteString(fmt.Sprintf("<img src=\"%s\" alt=\"%s variant\" />\n",
-				template.HTMLEscapeString(res.OutputPaths[name]),
-				template.HTMLEscapeString(name)))
-			buf.WriteString(fmt.Sprintf("<figcaption>%s</figcaption>", template.HTMLEscapeString(name)))
-			buf.WriteString("</figure>\n")
-		}
-		buf.WriteString("</div>\n")
 
 		settingsJSON, _ := json.MarshalIndent(res.Settings, "", "  ")
-		buf.WriteString("<h3>Page Settings</h3>\n")
-		buf.WriteString("<pre>")
-		buf.WriteString(template.HTMLEscapeString(string(settingsJSON)))
-		buf.WriteString("</pre>\n")
-
+		layoutJSON := ""
 		if res.Layout != nil {
-			layoutJSON, _ := json.MarshalIndent(res.Layout, "", "  ")
-			buf.WriteString("<h3>Viewport Result</h3>\n")
-			buf.WriteString("<pre>")
-			buf.WriteString(template.HTMLEscapeString(string(layoutJSON)))
-			buf.WriteString("</pre>\n")
+			if b, err := json.MarshalIndent(res.Layout, "", "  "); err == nil {
+				layoutJSON = string(b)
+			}
 		}
 
-		buf.WriteString("</section>\n")
+		data.Runs = append(data.Runs, templateRun{
+			Run:          res,
+			StatusClass:  statusClass,
+			StatusLabel:  statusLabel,
+			TimingRows:   toTimingRows(res.Timings),
+			SettingsJSON: string(settingsJSON),
+			LayoutJSON:   layoutJSON,
+			Variants:     variants,
+		})
 	}
 
-	buf.WriteString("</body>\n</html>")
+	t, err := template.New("report").Parse(reportTemplate)
+	if err != nil {
+		return err
+	}
+
 	indexPath := filepath.Join(outRoot, "index.html")
-	return os.WriteFile(indexPath, buf.Bytes(), 0o644)
+	f, err := os.Create(indexPath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	return t.Execute(f, data)
 }
 
 func makeSampleImage(width, height int) image.Image {

@@ -21,12 +21,20 @@ import (
 	"strings"
 	"time"
 
+	_ "embed"
+
 	xdraw "golang.org/x/image/draw"
 
 	"github.com/go-go-golems/zine-layout/pkg/imagelayout"
 	"github.com/go-go-golems/zine-layout/pkg/imagelayout/engine"
 	assetlib "github.com/go-go-golems/zine-layout/scripts/internal/assets"
 )
+
+//go:embed templates/report.tmpl
+var reportTemplate string
+
+//go:embed templates/report.css
+var reportCSS string
 
 type scenario struct {
 	ID          string
@@ -60,11 +68,16 @@ type runResult struct {
 	TraceJSON       string
 	SettingsJSON    string
 	ResultJSON      string
+	Summary         string
 	Timings         []timingEntry
 	TimingJSON      string
 	Error           error
 	SourceAssetName string
 	SourceAssetPath string
+	RenderedWidth   int
+	RenderedHeight  int
+	OverlayWidth    int
+	OverlayHeight   int
 }
 
 type timingEntry struct {
@@ -103,6 +116,19 @@ func main() {
 			Name:        "Page / Cover",
 			Description: "Page mode forcing cover scaling inside the printable area.",
 			Args:        []string{"--paper-width-in", "8.5", "--paper-height-in", "11", "--dpi", "300", "--crop-to-fill"},
+		},
+		{
+			ID:          "page-overrides",
+			Name:        "Page / Overrides",
+			Description: "Page mode demonstrating user scale and offset overrides.",
+			Args: []string{
+				"--paper-width-in", "8.5",
+				"--paper-height-in", "11",
+				"--dpi", "300",
+				"--user-scale", "1.2",
+				"--position-x", "0.1",
+				"--position-y", "-0.15",
+			},
 		},
 		{
 			ID:          "page-landscape-anchor",
@@ -364,7 +390,7 @@ func executeScenario(cliPath string, sc scenario, variant inputVariant, root str
 	res.addTiming("validate_computation", time.Since(start))
 
 	start = time.Now()
-	renderRelPath, overlayRelPath, err := renderOutputs(root, sc.ID, res.Size.ID, img, comp, inputs)
+	renderRelPath, overlayRelPath, renderW, renderH, overlayW, overlayH, err := renderOutputs(root, sc.ID, res.Size.ID, img, comp, inputs)
 	if err != nil {
 		res.TimingJSON = marshalTimings(res.Timings)
 		res.Error = fmt.Errorf("render outputs: %w", err)
@@ -373,11 +399,16 @@ func executeScenario(cliPath string, sc scenario, variant inputVariant, root str
 	res.addTiming("render_outputs", time.Since(start))
 	res.RenderedImage = renderRelPath
 	res.OverlayImage = overlayRelPath
+	res.RenderedWidth = renderW
+	res.RenderedHeight = renderH
+	res.OverlayWidth = overlayW
+	res.OverlayHeight = overlayH
 
 	res.TraceJSON = marshalPretty(comp.Trace)
 	res.SettingsJSON = marshalPretty(comp.Settings)
 	res.ResultJSON = marshalPretty(comp.Result)
 	res.TimingJSON = marshalTimings(res.Timings)
+	res.Summary = buildSummary(res)
 	return res
 }
 
@@ -485,7 +516,7 @@ func validateComputation(comp imagelayout.Computation, inputs engine.Inputs) val
 	return vr
 }
 
-func renderOutputs(root, scenarioID, sizeID string, src image.Image, comp imagelayout.Computation, inputs engine.Inputs) (string, string, error) {
+func renderOutputs(root, scenarioID, sizeID string, src image.Image, comp imagelayout.Computation, inputs engine.Inputs) (string, string, int, int, int, int, error) {
 	canvasW := int(math.Round(inputs.CanvasW))
 	canvasH := int(math.Round(inputs.CanvasH))
 	if canvasW <= 0 {
@@ -512,22 +543,24 @@ func renderOutputs(root, scenarioID, sizeID string, src image.Image, comp imagel
 	targetRect := rectToImageRect(comp.Result.TargetRect)
 	targetRect = targetRect.Intersect(canvas.Bounds())
 	if targetRect.Empty() {
-		return "", "", fmt.Errorf("target rect empty after clipping")
+		return "", "", 0, 0, 0, 0, fmt.Errorf("target rect empty after clipping")
 	}
 	xdraw.CatmullRom.Scale(canvas, targetRect, cropped, cropped.Bounds(), draw.Over, nil)
 
 	renderPath := filepath.Join(root, "renders", fmt.Sprintf("%s_%s.png", scenarioID, sizeID))
 	if err := savePNG(renderPath, canvas); err != nil {
-		return "", "", err
+		return "", "", 0, 0, 0, 0, err
 	}
 
 	overlay := annotateSource(src, comp.Result.SourceRect)
 	overlayPath := filepath.Join(root, "overlays", fmt.Sprintf("%s_%s_overlay.png", scenarioID, sizeID))
 	if err := savePNG(overlayPath, overlay); err != nil {
-		return "", "", err
+		return "", "", 0, 0, 0, 0, err
 	}
 
-	return relPathFrom(root, renderPath), relPathFrom(root, overlayPath), nil
+	return relPathFrom(root, renderPath), relPathFrom(root, overlayPath),
+		canvas.Bounds().Dx(), canvas.Bounds().Dy(),
+		overlay.Bounds().Dx(), overlay.Bounds().Dy(), nil
 }
 
 func rectToImageRect(r imagelayout.Rect) image.Rectangle {
@@ -675,6 +708,62 @@ func titleCase(s string) string {
 	return string(r)
 }
 
+func buildSummary(res runResult) string {
+	parts := []string{}
+	assetName := res.SourceAssetName
+	if assetName == "" {
+		assetName = "synthetic"
+	}
+	parts = append(parts, fmt.Sprintf("Asset: %s (%d×%d px)", assetName, res.Size.Width, res.Size.Height))
+
+	if res.Computation != nil {
+		settings := res.Computation.Settings
+		inputParts := []string{}
+		if settings.Mode != "" {
+			inputParts = append(inputParts, fmt.Sprintf("mode %s", settings.Mode))
+		}
+		if settings.UserScale != 0 && settings.UserScale != 1 {
+			inputParts = append(inputParts, fmt.Sprintf("user scale %.2f", settings.UserScale))
+		} else if settings.UserScale != 0 {
+			inputParts = append(inputParts, fmt.Sprintf("user scale %.2f", settings.UserScale))
+		}
+		if settings.PositionX != 0 || settings.PositionY != 0 {
+			units := settings.Units
+			if units == "" {
+				units = "normalized"
+			}
+			inputParts = append(inputParts, fmt.Sprintf("offset (%.2f, %.2f %s)", settings.PositionX, settings.PositionY, units))
+		}
+		if len(inputParts) > 0 {
+			parts = append(parts, "Input: "+strings.Join(inputParts, ", "))
+		}
+
+		result := res.Computation.Result
+		expected := []string{fmt.Sprintf("canvas %s", formatRectSize(result.CanvasRect))}
+		targetSize := formatRectSize(result.TargetRect)
+		expected = append(expected, fmt.Sprintf("target %s", targetSize))
+		expected = append(expected, fmt.Sprintf("scale %.2f", result.Scale))
+		parts = append(parts, "Expected: "+strings.Join(expected, ", "))
+	}
+
+	actual := []string{}
+	if res.RenderedWidth > 0 && res.RenderedHeight > 0 {
+		actual = append(actual, fmt.Sprintf("render %dx%d px", res.RenderedWidth, res.RenderedHeight))
+	}
+	if res.OverlayWidth > 0 && res.OverlayHeight > 0 {
+		actual = append(actual, fmt.Sprintf("overlay %dx%d px", res.OverlayWidth, res.OverlayHeight))
+	}
+	if len(actual) > 0 {
+		parts = append(parts, "Actual: "+strings.Join(actual, ", "))
+	}
+
+	return strings.Join(parts, " • ")
+}
+
+func formatRectSize(r imagelayout.Rect) string {
+	return fmt.Sprintf("%dx%d px", int(math.Round(r.W)), int(math.Round(r.H)))
+}
+
 func writeReport(root string, results []runResult) error {
 	sort.Slice(results, func(i, j int) bool {
 		if results[i].Scenario.ID == results[j].Scenario.ID {
@@ -683,125 +772,14 @@ func writeReport(root string, results []runResult) error {
 		return results[i].Scenario.ID < results[j].Scenario.ID
 	})
 
-	tmpl := `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<title>Image Layout Validation Report</title>
-<style>
-body { font-family: Arial, sans-serif; margin: 2rem; background: #f6f7fb; color: #1f2333; }
-section { background: #fff; border-radius: 12px; padding: 1.5rem; margin-bottom: 2rem; box-shadow: 0 10px 40px rgba(15, 23, 42, 0.08); }
-h1 { font-size: 2.2rem; margin-bottom: 1rem; }
-h2 { font-size: 1.6rem; margin-top: 0; color: #30364a; }
-h3 { font-size: 1.2rem; margin-top: 1.5rem; color: #3a4258; }
-code { background: #1f2933; color: #f8fafc; padding: 0.2rem 0.4rem; border-radius: 4px; }
-pre { background: #0f172a; color: #e2e8f0; padding: 1rem; border-radius: 8px; overflow-x: auto; font-size: 0.85rem; }
-.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1rem; }
-.badge { display: inline-block; padding: 0.2rem 0.6rem; border-radius: 999px; font-size: 0.75rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; }
-.badge-ok { background: rgba(16, 185, 129, 0.12); color: #047857; }
-.badge-err { background: rgba(239, 68, 68, 0.12); color: #b91c1c; }
-details { margin-top: 1rem; }
-details summary { cursor: pointer; font-weight: 600; }
-figure { margin: 0; }
-figcaption { margin-top: 0.4rem; font-size: 0.85rem; color: #475569; }
-img { max-width: 100%; border-radius: 8px; border: 1px solid rgba(15, 23, 42, 0.1); background: #fff; }
-ul { padding-left: 1.2rem; }
-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; margin-top: 0.75rem; }
-th, td { padding: 0.4rem 0.55rem; text-align: left; border-bottom: 1px solid rgba(148, 163, 184, 0.35); }
-th { background: rgba(15, 23, 42, 0.05); font-weight: 600; }
-</style>
-</head>
-<body>
-<h1>Image Layout Validation Report</h1>
-<p>Generated at {{.GeneratedAt}}. Each section exercises the <code>zine-layout imagelayout compute</code> CLI across multiple source image ratios. The rendered output uses the computed viewport to crop and place images, while overlays highlight the crop on the original asset.</p>
-{{range .Items}}
-<section>
-  <h2>{{.Scenario.Name}}</h2>
-  <p>{{.Scenario.Description}}</p>
-  <div class="grid">
-    {{range .Runs}}
-    <div>
-      <h3>{{.Size.ID | title}}</h3>
-      <p><code>{{.Command}}</code></p>
-      {{if .Error}}
-        <span class="badge badge-err">failed</span>
-        <p>{{.Error}}</p>
-      {{else}}
-        {{if .Validation.Errors}}
-          <span class="badge badge-err">validation issues</span>
-        {{else}}
-          <span class="badge badge-ok">validated</span>
-        {{end}}
-        <details>
-          <summary>Validation</summary>
-          <ul>
-            {{range .Validation.Messages}}<li>{{.}}</li>{{end}}
-            {{range .Validation.Errors}}<li style="color:#b91c1c">{{.}}</li>{{end}}
-          </ul>
-        </details>
-        {{if .TimingRows}}
-        <details>
-          <summary>Timings</summary>
-          <table>
-            <thead><tr><th>Step</th><th>Duration</th></tr></thead>
-            <tbody>
-              {{range .TimingRows}}
-              <tr><td>{{.Label}}</td><td>{{.Duration}}</td></tr>
-              {{end}}
-            </tbody>
-          </table>
-          {{if .TimingJSON}}
-          <pre>{{.TimingJSON}}</pre>
-          {{end}}
-        </details>
-        {{end}}
-        <details>
-          <summary>Trace</summary>
-          <pre>{{.TraceJSON}}</pre>
-        </details>
-        <details>
-          <summary>Settings</summary>
-          <pre>{{.SettingsJSON}}</pre>
-        </details>
-        <details>
-          <summary>Result</summary>
-          <pre>{{.ResultJSON}}</pre>
-        </details>
-        <figure>
-          <img src="{{.SourceImage}}" alt="Source image {{.Scenario.ID}} {{.Size.ID}}" />
-          <figcaption>Source ({{.Size.Width}}×{{.Size.Height}} px){{if .SourceAssetName}} · asset: {{.SourceAssetName}}{{end}}</figcaption>
-        </figure>
-        {{if or .SourceAssetName .SourceAssetPath}}
-        <details>
-          <summary>Source asset details</summary>
-          <ul>
-            {{if .SourceAssetName}}<li>Name: {{.SourceAssetName}}</li>{{end}}
-            {{if .SourceAssetPath}}<li>Path: {{.SourceAssetPath}}</li>{{end}}
-          </ul>
-        </details>
-        {{end}}
-        <figure>
-          <img src="{{.OverlayImage}}" alt="Crop overlay {{.Scenario.ID}} {{.Size.ID}}" />
-          <figcaption>Crop overlay</figcaption>
-        </figure>
-        <figure>
-          <img src="{{.RenderedImage}}" alt="Rendered output {{.Scenario.ID}} {{.Size.ID}}" />
-          <figcaption>Rendered output</figcaption>
-        </figure>
-      {{end}}
-    </div>
-    {{end}}
-  </div>
-</section>
-{{end}}
-</body>
-</html>`
+	tmpl := reportTemplate
 
 	type templateRun struct {
 		runResult
 		Scenario   scenario
 		Size       sizeSpec
 		TimingRows []timingRow
+		Summary    string
 	}
 
 	type templateItem struct {
@@ -811,9 +789,11 @@ th { background: rgba(15, 23, 42, 0.05); font-weight: 600; }
 
 	data := struct {
 		GeneratedAt string
+		CSS         template.CSS
 		Items       []templateItem
 	}{
 		GeneratedAt: time.Now().Format(time.RFC3339),
+		CSS:         template.CSS(reportCSS),
 	}
 
 	grouped := map[string][]templateRun{}
@@ -823,6 +803,7 @@ th { background: rgba(15, 23, 42, 0.05); font-weight: 600; }
 			Scenario:   res.Scenario,
 			Size:       res.Size,
 			TimingRows: toTimingRows(res.Timings),
+			Summary:    res.Summary,
 		})
 	}
 

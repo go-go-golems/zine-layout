@@ -19,10 +19,18 @@ import (
 	"time"
 	"unicode"
 
+	_ "embed"
+
 	"github.com/go-go-golems/zine-layout/pkg/app"
 	"github.com/go-go-golems/zine-layout/pkg/zinelayout"
 	assetlib "github.com/go-go-golems/zine-layout/scripts/internal/assets"
 )
+
+//go:embed templates/report.tmpl
+var reportTemplate string
+
+//go:embed templates/report.css
+var reportCSS string
 
 // scenario describes a page layout configuration exercised by the harness.
 type scenario struct {
@@ -52,6 +60,7 @@ type runResult struct {
 	TimingRows  []timingRow
 	TimingJSON  string
 	Error       error
+	Summary     string
 }
 
 type imageInfo struct {
@@ -902,6 +911,7 @@ func computeDiagnostics(zl *zinelayout.ZineLayout, page *zinelayout.OutputPage, 
 func finalizeRunResult(res runResult) runResult {
 	res.TimingRows = toTimingRows(res.Timings)
 	res.TimingJSON = marshalTimings(res.Timings)
+	res.Summary = buildSummary(res)
 	return res
 }
 
@@ -964,6 +974,45 @@ func formatDuration(d time.Duration) string {
 	return d.Round(time.Millisecond).String()
 }
 
+func buildSummary(res runResult) string {
+	parts := []string{}
+
+	if len(res.InputImages) > 0 {
+		inputs := make([]string, 0, len(res.InputImages))
+		for idx, img := range res.InputImages {
+			label := fmt.Sprintf("#%d %dx%d px", idx+1, img.Width, img.Height)
+			if img.AssetName != "" {
+				label = fmt.Sprintf("%s (%s)", label, img.AssetName)
+			}
+			inputs = append(inputs, label)
+		}
+		parts = append(parts, "Inputs: "+strings.Join(inputs, ", "))
+	} else {
+		parts = append(parts, "Inputs: synthetic assets")
+	}
+
+	if res.Size.Width > 0 && res.Size.Height > 0 {
+		parts = append(parts, fmt.Sprintf("Layout size: %dx%d px", res.Size.Width, res.Size.Height))
+	}
+
+	if len(res.PageResults) > 0 {
+		pageParts := make([]string, 0, len(res.PageResults))
+		for _, pr := range res.PageResults {
+			status := pr.Status
+			if status == "" {
+				status = "ok"
+			}
+			pageParts = append(pageParts, fmt.Sprintf("%s %dx%d→%dx%d (%s)", pr.PageID, pr.ExpectedWidth, pr.ExpectedHeight, pr.ActualWidth, pr.ActualHeight, status))
+		}
+		parts = append(parts, "Outputs: "+strings.Join(pageParts, "; "))
+	}
+
+	if len(parts) == 0 {
+		return ""
+	}
+	return strings.Join(parts, " • ")
+}
+
 func ensureMargin(m *zinelayout.Margin) *zinelayout.Margin {
 	if m == nil {
 		return &zinelayout.Margin{}
@@ -983,158 +1032,13 @@ func relPathFrom(base, path string) string {
 }
 
 func writeReport(root string, results []runResult) error {
-	tmpl := `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<title>Page Layout Validation</title>
-<style>
-body { font-family: "Inter", system-ui, -apple-system, sans-serif; margin: 0; padding: 2rem; background: #f8fafc; color: #0f172a; }
-h1 { margin-bottom: 1rem; }
-section { margin-bottom: 3rem; background: #fff; border-radius: 16px; padding: 1.5rem; box-shadow: 0 20px 40px rgba(15, 23, 42, 0.08); }
-.grid { display: grid; gap: 1.5rem; }
-@media (min-width: 1024px) { .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-.badge { display: inline-flex; align-items: center; padding: 0.15rem 0.5rem; border-radius: 9999px; font-size: 0.75rem; font-weight: 600; }
-.badge-ok { background: rgba(16, 185, 129, 0.15); color: #047857; }
-.badge-err { background: rgba(239, 68, 68, 0.15); color: #b91c1c; }
-.badge-warn { background: rgba(249, 115, 22, 0.15); color: #c2410c; }
-pre { background: #0f172a; color: #e2e8f0; padding: 1rem; border-radius: 12px; overflow: auto; font-size: 0.85rem; }
-details { background: #f1f5f9; border-radius: 12px; padding: 0.75rem 1rem; }
-details + details { margin-top: 0.75rem; }
-details summary { cursor: pointer; font-weight: 600; }
-figure { margin: 0; }
-figcaption { margin-top: 0.35rem; font-size: 0.8rem; color: #475569; }
-img { max-width: 100%; border-radius: 12px; border: 1px solid rgba(15, 23, 42, 0.1); background: #fff; }
-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; margin-top: 0.75rem; }
-th, td { padding: 0.45rem 0.6rem; text-align: left; border-bottom: 1px solid rgba(148, 163, 184, 0.35); }
-th { background: rgba(15, 23, 42, 0.05); font-weight: 600; }
-code { background: rgba(15, 23, 42, 0.08); padding: 0.1rem 0.35rem; border-radius: 6px; font-size: 0.85rem; }
-</style>
-</head>
-<body>
-<h1>Page Layout Validation Report</h1>
-<p>Generated at {{.GeneratedAt}}. Each section exercises the <code>zine-layout render</code> CLI using synthetic inputs across multiple aspect ratios. Render outputs are validated against library computations to ensure consistent canvas sizing and margin math.</p>
-{{range .Items}}
-<section>
-  <h2>{{.Scenario.Name}}</h2>
-  <p>{{.Scenario.Description}}</p>
-  <details open>
-    <summary>Layout Specification ({{.Scenario.SpecDisplay}})</summary>
-    <pre>{{.Scenario.Spec}}</pre>
-  </details>
-  <div class="grid">
-    {{range .Runs}}
-    <div>
-      <h3>{{.Size.ID | title}}</h3>
-      <p><code>{{.Command}}</code></p>
-      {{if .Error}}
-        <span class="badge badge-err">failed</span>
-        <p>{{.Error}}</p>
-      {{else}}
-        {{if .HasMismatch}}
-          <span class="badge badge-warn">validation issues</span>
-        {{else}}
-          <span class="badge badge-ok">validated</span>
-        {{end}}
-        <details>
-          <summary>CLI Stdout</summary>
-          <pre>{{.Stdout}}</pre>
-        </details>
-        {{if .Stderr}}
-        <details>
-          <summary>CLI Stderr</summary>
-          <pre>{{.Stderr}}</pre>
-        </details>
-        {{end}}
-        <details>
-          <summary>Inputs</summary>
-          <table>
-            <thead><tr><th>#</th><th>Image</th><th>Size</th><th>Asset</th></tr></thead>
-            <tbody>
-              {{range $idx, $img := .InputImages}}
-              <tr>
-                <td>{{$idx | inc}}</td>
-                <td>{{$img.DisplayPath}}</td>
-                <td>{{$img.Width}}×{{$img.Height}}</td>
-                <td>
-                  {{if $img.AssetName}}
-                    {{$img.AssetName}}
-                    {{if $img.AssetPath}}<br/><small>{{$img.AssetPath}}</small>{{end}}
-                  {{else}}
-                    synthetic
-                  {{end}}
-                </td>
-              </tr>
-              {{end}}
-            </tbody>
-          </table>
-        </details>
-        {{if .TimingRows}}
-        <details>
-          <summary>Timings</summary>
-          <table>
-            <thead><tr><th>Step</th><th>Duration</th></tr></thead>
-            <tbody>
-              {{range .TimingRows}}
-              <tr><td>{{.Label}}</td><td>{{.Duration}}</td></tr>
-              {{end}}
-            </tbody>
-          </table>
-          {{if .TimingJSON}}
-          <pre>{{.TimingJSON}}</pre>
-          {{end}}
-        </details>
-        {{end}}
-        {{range .PageResults}}
-          <details open>
-            <summary>Page {{.PageID}} – {{.ActualWidth}}×{{.ActualHeight}} px (expected {{.ExpectedWidth}}×{{.ExpectedHeight}})</summary>
-            {{if eq .Status "ok"}}
-              <span class="badge badge-ok">match</span>
-            {{else if eq .Status "mismatch"}}
-              <span class="badge badge-warn">mismatch</span>
-              <p>{{.Error}}</p>
-            {{else}}
-              <span class="badge badge-err">error</span>
-              <p>{{.Error}}</p>
-            {{end}}
-            <figure>
-              <img src="{{.DisplayPath}}" alt="Rendered page {{.PageID}}" />
-              <figcaption>Rendered page output</figcaption>
-            </figure>
-            {{if .TimingRows}}
-            <details>
-              <summary>Timings</summary>
-              <table>
-                <thead><tr><th>Step</th><th>Duration</th></tr></thead>
-                <tbody>
-                  {{range .TimingRows}}
-                  <tr><td>{{.Label}}</td><td>{{.Duration}}</td></tr>
-                  {{end}}
-                </tbody>
-              </table>
-              {{if .TimingJSON}}
-              <pre>{{.TimingJSON}}</pre>
-              {{end}}
-            </details>
-            {{end}}
-            <details>
-              <summary>Layout diagnostics</summary>
-              <pre>{{.DiagnosticsRaw}}</pre>
-            </details>
-          </details>
-        {{end}}
-      {{end}}
-    </div>
-    {{end}}
-  </div>
-</section>
-{{end}}
-</body>
-</html>`
+	// template and styling embedded via go:embed
+	tmpl := reportTemplate
 
 	type templateRun struct {
 		runResult
 		HasMismatch bool
+		TimingRows  []timingRow
 	}
 	type templateScenario struct {
 		Scenario scenario
@@ -1143,21 +1047,23 @@ code { background: rgba(15, 23, 42, 0.08); padding: 0.1rem 0.35rem; border-radiu
 
 	data := struct {
 		GeneratedAt string
+		CSS         template.CSS
 		Items       []templateScenario
 	}{
 		GeneratedAt: time.Now().Format(time.RFC3339),
+		CSS:         template.CSS(reportCSS),
 	}
 
 	grouped := map[string][]templateRun{}
 	for _, res := range results {
-		tr := templateRun{runResult: res}
+		run := templateRun{runResult: res, TimingRows: toTimingRows(res.Timings)}
 		for _, pr := range res.PageResults {
 			if pr.Status != "ok" {
-				tr.HasMismatch = true
+				run.HasMismatch = true
 				break
 			}
 		}
-		grouped[res.Scenario.ID] = append(grouped[res.Scenario.ID], tr)
+		grouped[res.Scenario.ID] = append(grouped[res.Scenario.ID], run)
 	}
 
 	for _, runs := range grouped {

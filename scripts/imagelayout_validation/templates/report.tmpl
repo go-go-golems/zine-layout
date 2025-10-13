@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Image Layout Validation Report</title>
+<style>
+{{.CSS}}
+</style>
+</head>
+<body>
+<h1>Image Layout Validation Report</h1>
+<p>Generated at {{.GeneratedAt}}. Each section exercises the <code>zine-layout imagelayout compute</code> CLI across multiple source image ratios. The rendered output uses the computed viewport to crop and place images, while overlays highlight the crop on the original asset.</p>
+{{range .Items}}
+<section>
+  <h2>{{.Scenario.Name}}</h2>
+  <p>{{.Scenario.Description}}</p>
+  <div class="grid">
+    {{range .Runs}}
+    <div>
+      <h3>{{.Size.ID | title}}</h3>
+      <p><code>{{.Command}}</code></p>
+      {{if .Summary}}<p class="summary">{{.Summary}}</p>{{end}}
+      {{if .Error}}
+        <span class="badge badge-err">failed</span>
+        <p>{{.Error}}</p>
+      {{else}}
+        {{if .Validation.Errors}}
+          <span class="badge badge-err">validation issues</span>
+        {{else}}
+          <span class="badge badge-ok">validated</span>
+        {{end}}
+        <details>
+          <summary>Validation</summary>
+          <ul>
+            {{range .Validation.Messages}}<li>{{.}}</li>{{end}}
+            {{range .Validation.Errors}}<li style="color:#b91c1c">{{.}}</li>{{end}}
+          </ul>
+        </details>
+        {{if .TimingRows}}
+        <details>
+          <summary>Timings</summary>
+          <table>
+            <thead><tr><th>Step</th><th>Duration</th></tr></thead>
+            <tbody>
+              {{range .TimingRows}}
+              <tr><td>{{.Label}}</td><td>{{.Duration}}</td></tr>
+              {{end}}
+            </tbody>
+          </table>
+          {{if .TimingJSON}}
+          <pre>{{.TimingJSON}}</pre>
+          {{end}}
+        </details>
+        {{end}}
+        <details>
+          <summary>Trace</summary>
+          <pre>{{.TraceJSON}}</pre>
+        </details>
+        <details>
+          <summary>Settings</summary>
+          <pre>{{.SettingsJSON}}</pre>
+        </details>
+        <details>
+          <summary>Result</summary>
+          <pre>{{.ResultJSON}}</pre>
+        </details>
+        <figure>
+          <img src="{{.SourceImage}}" alt="Source image {{.Scenario.ID}} {{.Size.ID}}" />
+          <figcaption>Source ({{.Size.Width}}×{{.Size.Height}} px){{if .SourceAssetName}} · asset: {{.SourceAssetName}}{{end}}</figcaption>
+        </figure>
+        {{if or .SourceAssetName .SourceAssetPath}}
+        <details>
+          <summary>Source asset details</summary>
+          <ul>
+            {{if .SourceAssetName}}<li>Name: {{.SourceAssetName}}</li>{{end}}
+            {{if .SourceAssetPath}}<li>Path: {{.SourceAssetPath}}</li>{{end}}
+          </ul>
+        </details>
+        {{end}}
+        <figure>
+          <img src="{{.OverlayImage}}" alt="Crop overlay {{.Scenario.ID}} {{.Size.ID}}" />
+          <figcaption>Crop overlay</figcaption>
+        </figure>
+        <figure>
+          <img src="{{.RenderedImage}}" alt="Rendered output {{.Scenario.ID}} {{.Size.ID}}" />
+          <figcaption>Rendered output</figcaption>
+        </figure>
+      {{end}}
+    </div>
+    {{end}}
+  </div>
+</section>
+{{end}}
+</body>
+</html>

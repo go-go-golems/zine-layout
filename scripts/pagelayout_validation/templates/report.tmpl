@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Pagelayout Validation Report</title>
+<style>
+{{.CSS}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Pagelayout Validation</h1>
+  <p class="meta">Automated renderer scenarios executed on {{.GeneratedAt}}.</p>
+</header>
+{{range .Runs}}
+<section>
+  <h2 id="{{.Run.Scenario.ID}}">{{.Run.Scenario.Name}}</h2>
+  <p class="meta">{{.Run.Scenario.Description}}</p>
+  {{if .Run.Summary}}<p class="summary">{{.Run.Summary}}</p>{{end}}
+  <p class="{{.StatusClass}}">{{.StatusLabel}}</p>
+  {{if .Run.Error}}
+    <div class="error">{{.Run.ErrorMessage}}</div>
+  {{else}}
+    <ul class="meta">
+      <li>Source image: {{.Run.Scenario.SourceWidth}}×{{.Run.Scenario.SourceHeight}} px</li>
+      {{if .Run.SourceAssetName}}<li>Asset: {{.Run.SourceAssetName}}</li>{{end}}
+      {{if .Run.SourceAssetPath}}<li>Asset path: {{.Run.SourceAssetPath}}</li>{{end}}
+      <li>Canvas: expected {{.Run.ExpectedWidth}}×{{.Run.ExpectedHeight}} px · actual {{.Run.ActualWidth}}×{{.Run.ActualHeight}} px</li>
+    </ul>
+
+    {{if .TimingRows}}
+    <h3>Timings</h3>
+    <table>
+      <thead><tr><th>Step</th><th>Duration</th></tr></thead>
+      <tbody>
+        {{range .TimingRows}}
+        <tr><td>{{.Label}}</td><td>{{.Duration}}</td></tr>
+        {{end}}
+      </tbody>
+    </table>
+    {{if .Run.TimingJSON}}<pre>{{.Run.TimingJSON}}</pre>{{end}}
+    {{end}}
+
+    {{if .Run.SourceImage}}
+    <figure class="source-image">
+      <img src="{{.Run.SourceImage}}" alt="Source image" />
+      <figcaption>
+        Source ({{.Run.Scenario.SourceWidth}}×{{.Run.Scenario.SourceHeight}} px)
+        {{if .Run.SourceAssetName}} · asset: {{.Run.SourceAssetName}}{{end}}
+      </figcaption>
+    </figure>
+    {{end}}
+
+    {{if .Variants}}
+    <div class="grid">
+      {{range .Variants}}
+      <figure>
+        <img src="{{.Path}}" alt="{{.Name}} variant" />
+        <figcaption>{{.Name}}</figcaption>
+      </figure>
+      {{end}}
+    </div>
+    {{end}}
+
+    <h3>Page Settings</h3>
+    <pre>{{.SettingsJSON}}</pre>
+
+    {{if .LayoutJSON}}
+    <h3>Viewport Result</h3>
+    <pre>{{.LayoutJSON}}</pre>
+    {{end}}
+  {{end}}
+</section>
+{{end}}
+</body>
+</html>

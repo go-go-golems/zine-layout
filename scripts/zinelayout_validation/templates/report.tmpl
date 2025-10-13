@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Zine Layout Validation Report</title>
+<style>
+{{.CSS}}
+</style>
+</head>
+<body>
+<h1>Zine Layout Validation Report</h1>
+<p>Generated at {{.GeneratedAt}}. Each section exercises the <code>zine-layout render</code> CLI with synthetic or curated inputs, surfacing timing data and geometry diagnostics.</p>
+{{range .Items}}
+<section>
+  <h2>{{.Scenario.Name}}</h2>
+  <p>{{.Scenario.Description}}</p>
+  <details open>
+    <summary>Layout Specification ({{.Scenario.SpecDisplay}})</summary>
+    <pre>{{.Scenario.Spec}}</pre>
+  </details>
+  <div class="grid">
+    {{range .Runs}}
+    <div>
+      <h3>{{.Size.ID | title}}</h3>
+      <p><code>{{.Command}}</code></p>
+      {{if .Summary}}<p class="summary">{{.Summary}}</p>{{end}}
+      {{if .Error}}
+        <span class="badge badge-err">failed</span>
+        <p>{{.Error}}</p>
+        {{if .Stderr}}
+        <details>
+          <summary>CLI Stderr</summary>
+          <pre>{{.Stderr}}</pre>
+        </details>
+        {{end}}
+      {{else}}
+        {{if .HasMismatch}}
+          <span class="badge badge-warn">validation issues</span>
+        {{else}}
+          <span class="badge badge-ok">validated</span>
+        {{end}}
+        <details>
+          <summary>CLI Stdout</summary>
+          <pre>{{.Stdout}}</pre>
+        </details>
+        {{if .Stderr}}
+        <details>
+          <summary>CLI Stderr</summary>
+          <pre>{{.Stderr}}</pre>
+        </details>
+        {{end}}
+        <details>
+          <summary>Inputs</summary>
+          <table>
+            <thead><tr><th>#</th><th>Image</th><th>Size</th><th>Asset</th></tr></thead>
+            <tbody>
+              {{range $idx, $img := .InputImages}}
+              <tr>
+                <td>{{$idx | inc}}</td>
+                <td>{{$img.DisplayPath}}</td>
+                <td>{{$img.Width}}×{{$img.Height}}</td>
+                <td>
+                  {{if $img.AssetName}}
+                    {{$img.AssetName}}
+                    {{if $img.AssetPath}}<br/><small>{{$img.AssetPath}}</small>{{end}}
+                  {{else}}
+                    synthetic
+                  {{end}}
+                </td>
+              </tr>
+              {{end}}
+            </tbody>
+          </table>
+        </details>
+        {{if .TimingRows}}
+        <details>
+          <summary>Timings</summary>
+          <table>
+            <thead><tr><th>Step</th><th>Duration</th></tr></thead>
+            <tbody>
+              {{range .TimingRows}}
+              <tr><td>{{.Label}}</td><td>{{.Duration}}</td></tr>
+              {{end}}
+            </tbody>
+          </table>
+          {{if .TimingJSON}}
+          <pre>{{.TimingJSON}}</pre>
+          {{end}}
+        </details>
+        {{end}}
+        {{range .PageResults}}
+          <details open>
+            <summary>Page {{.PageID}} – {{.ActualWidth}}×{{.ActualHeight}} px (expected {{.ExpectedWidth}}×{{.ExpectedHeight}})</summary>
+            {{if eq .Status "ok"}}
+              <span class="badge badge-ok">match</span>
+            {{else if eq .Status "mismatch"}}
+              <span class="badge badge-warn">mismatch</span>
+              <p>{{.Error}}</p>
+            {{else}}
+              <span class="badge badge-err">error</span>
+              <p>{{.Error}}</p>
+            {{end}}
+            <figure>
+              <img src="{{.DisplayPath}}" alt="Rendered page {{.PageID}}" />
+              <figcaption>Rendered page output</figcaption>
+            </figure>
+            {{if .TimingRows}}
+            <details>
+              <summary>Timings</summary>
+              <table>
+                <thead><tr><th>Step</th><th>Duration</th></tr></thead>
+                <tbody>
+                  {{range .TimingRows}}
+                  <tr><td>{{.Label}}</td><td>{{.Duration}}</td></tr>
+                  {{end}}
+                </tbody>
+              </table>
+              {{if .TimingJSON}}
+              <pre>{{.TimingJSON}}</pre>
+              {{end}}
+            </details>
+            {{end}}
+            <details>
+              <summary>Layout diagnostics</summary>
+              <pre>{{.DiagnosticsRaw}}</pre>
+            </details>
+          </details>
+        {{end}}
+      {{end}}
+    </div>
+    {{end}}
+  </div>
+</section>
+{{end}}
+</body>
+</html>

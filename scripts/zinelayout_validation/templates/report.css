@@ -1,0 +1,21 @@
+body { font-family: "Inter", system-ui, -apple-system, sans-serif; margin: 0; padding: 2rem; background: #f8fafc; color: #0f172a; }
+h1 { margin-bottom: 1rem; }
+section { margin-bottom: 3rem; background: #fff; border-radius: 16px; padding: 1.5rem; box-shadow: 0 20px 40px rgba(15, 23, 42, 0.08); }
+.grid { display: grid; gap: 1.5rem; }
+@media (min-width: 1024px) { .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.badge { display: inline-flex; align-items: center; padding: 0.15rem 0.5rem; border-radius: 9999px; font-size: 0.75rem; font-weight: 600; }
+.badge-ok { background: rgba(16, 185, 129, 0.15); color: #047857; }
+.badge-err { background: rgba(239, 68, 68, 0.15); color: #b91c1c; }
+.badge-warn { background: rgba(249, 115, 22, 0.15); color: #c2410c; }
+.summary { font-size: 0.92rem; color: #1f2937; margin: 0.6rem 0; line-height: 1.4; }
+pre { background: #0f172a; color: #e2e8f0; padding: 1rem; border-radius: 12px; overflow: auto; font-size: 0.85rem; }
+details { background: #f1f5f9; border-radius: 12px; padding: 0.75rem 1rem; }
+details + details { margin-top: 0.75rem; }
+details summary { cursor: pointer; font-weight: 600; }
+figure { margin: 0; }
+figcaption { margin-top: 0.35rem; font-size: 0.8rem; color: #475569; }
+img { max-width: 100%; border-radius: 12px; border: 1px solid rgba(15, 23, 42, 0.1); background: #fff; }
+table { width: 100%; border-collapse: collapse; font-size: 0.85rem; margin-top: 0.75rem; }
+th, td { padding: 0.45rem 0.6rem; text-align: left; border-bottom: 1px solid rgba(148, 163, 184, 0.35); }
+th { background: rgba(15, 23, 42, 0.05); font-weight: 600; }
+code { background: rgba(15, 23, 42, 0.08); padding: 0.1rem 0.35rem; border-radius: 6px; font-size: 0.85rem; }
