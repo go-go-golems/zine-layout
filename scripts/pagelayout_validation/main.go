@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"html/template"
 	"image"
@@ -18,6 +19,7 @@ import (
 	"github.com/go-go-golems/zine-layout/pkg/imagelayout"
 	"github.com/go-go-golems/zine-layout/pkg/pagelayout"
 	"github.com/go-go-golems/zine-layout/pkg/pagelayout/renderer"
+	assetlib "github.com/go-go-golems/zine-layout/scripts/internal/assets"
 )
 
 type scenario struct {
@@ -27,22 +29,25 @@ type scenario struct {
 	SourceWidth  int
 	SourceHeight int
 	Settings     pagelayout.PageLayoutSettings
-	Layout       func(pagelayout.PageLayoutSettings) *imagelayout.ViewportResult
+	Layout       func(pagelayout.PageLayoutSettings, int, int) *imagelayout.ViewportResult
 }
 
 type runResult struct {
-	Scenario       scenario
-	Settings       pagelayout.PageLayoutSettings
-	Layout         *imagelayout.ViewportResult
-	OutputPaths    map[string]string
-	Error          error
-	ErrorMessage   string
-	ExpectedWidth  int
-	ExpectedHeight int
-	ActualWidth    int
-	ActualHeight   int
-	Timings        []timingEntry
-	TimingJSON     string
+	Scenario        scenario
+	Settings        pagelayout.PageLayoutSettings
+	Layout          *imagelayout.ViewportResult
+	OutputPaths     map[string]string
+	SourceImage     string
+	SourceAssetName string
+	SourceAssetPath string
+	Error           error
+	ErrorMessage    string
+	ExpectedWidth   int
+	ExpectedHeight  int
+	ActualWidth     int
+	ActualHeight    int
+	Timings         []timingEntry
+	TimingJSON      string
 }
 
 type timingEntry struct {
@@ -58,10 +63,19 @@ func (r *runResult) addTiming(label string, dur time.Duration) {
 }
 
 func main() {
+	assetDir := flag.String("assets", "", "Optional directory with source images to use instead of synthesized samples")
+	limit := flag.Int("limit", 0, "Optional limit on number of assets loaded from --assets (0 = all)")
+	flag.Parse()
+
 	today := time.Now().Format("2006-01-02")
 	outRoot := filepath.Join("ttmp", today, "pagelayout-validation")
 	if err := os.MkdirAll(outRoot, 0o755); err != nil {
 		log.Fatalf("create output root: %v", err)
+	}
+
+	customAssets, err := assetlib.Load(*assetDir, *limit)
+	if err != nil {
+		log.Fatalf("load custom assets: %v", err)
 	}
 
 	letterFillSourceW, letterFillSourceH := 1600, 1200
@@ -103,10 +117,18 @@ func main() {
 				MarginRightIn:   0.6,
 				PositioningMode: "snap",
 			},
-			Layout: func(s pagelayout.PageLayoutSettings) *imagelayout.ViewportResult {
+			Layout: func(s pagelayout.PageLayoutSettings, sourceW, sourceH int) *imagelayout.ViewportResult {
 				content := s.ContentRectPx()
 				targetWidth := s.InchesToPixels(3)
 				targetHeight := s.InchesToPixels(4)
+				srcW := float64(sourceW)
+				if srcW <= 0 {
+					srcW = float64(snapSourceW)
+				}
+				srcH := float64(sourceH)
+				if srcH <= 0 {
+					srcH = float64(snapSourceH)
+				}
 				target := imagelayout.Rect{
 					X: float64(content.Min.X),
 					Y: float64(content.Min.Y),
@@ -121,13 +143,14 @@ func main() {
 				}
 				return &imagelayout.ViewportResult{
 					SourceRect: imagelayout.Rect{
-						X: 0, Y: 0,
-						W: float64(snapSourceW),
-						H: float64(snapSourceH),
+						X: 0,
+						Y: 0,
+						W: srcW,
+						H: srcH,
 					},
 					TargetRect: target,
 					CanvasRect: canvas,
-					Scale:      target.W / float64(snapSourceW),
+					Scale:      target.W / srcW,
 					Mode:       "cover",
 				}
 			},
@@ -178,9 +201,27 @@ func main() {
 	}
 
 	var results []runResult
-	for _, sc := range scenarios {
+	var assetCursor int
+	for _, base := range scenarios {
+		sc := base
+		var asset *assetlib.Asset
+		if len(customAssets) > 0 {
+			asset = &customAssets[assetCursor%len(customAssets)]
+			assetCursor++
+			bounds := asset.Image.Bounds()
+			if bounds.Dx() > 0 {
+				sc.SourceWidth = bounds.Dx()
+			}
+			if bounds.Dy() > 0 {
+				sc.SourceHeight = bounds.Dy()
+			}
+		}
+
 		log.Printf("running scenario %s (%s)", sc.ID, sc.Name)
-		res := runScenario(outRoot, sc)
+		if asset != nil {
+			log.Printf("  -> using asset %s", asset.Path)
+		}
+		res := runScenario(outRoot, sc, asset)
 		results = append(results, res)
 		if res.Error != nil {
 			log.Printf("  -> error: %v", res.Error)
@@ -194,10 +235,24 @@ func main() {
 	log.Printf("wrote report to %s", filepath.Join(outRoot, "index.html"))
 }
 
-func runScenario(outRoot string, sc scenario) runResult {
+func runScenario(outRoot string, sc scenario, asset *assetlib.Asset) runResult {
+	if asset != nil {
+		bounds := asset.Image.Bounds()
+		if bounds.Dx() > 0 {
+			sc.SourceWidth = bounds.Dx()
+		}
+		if bounds.Dy() > 0 {
+			sc.SourceHeight = bounds.Dy()
+		}
+	}
+
 	result := runResult{
 		Scenario:    sc,
 		OutputPaths: map[string]string{},
+	}
+	if asset != nil {
+		result.SourceAssetName = asset.Name
+		result.SourceAssetPath = asset.Path
 	}
 
 	settings := sc.Settings
@@ -213,13 +268,22 @@ func runScenario(outRoot string, sc scenario) runResult {
 
 	var layoutResult *imagelayout.ViewportResult
 	if sc.Layout != nil {
-		layoutResult = sc.Layout(settings)
+		layoutResult = sc.Layout(settings, sc.SourceWidth, sc.SourceHeight)
 		result.Layout = layoutResult
 	}
 
 	start = time.Now()
-	src := makeSampleImage(sc.SourceWidth, sc.SourceHeight)
-	result.addTiming("synthesize_source_image", time.Since(start))
+	src := selectSourceImage(sc, asset)
+	timingLabel := "synthesize_source_image"
+	if asset != nil {
+		timingLabel = "select_custom_source_image"
+	}
+	result.addTiming(timingLabel, time.Since(start))
+	if src == nil {
+		result.Error = fmt.Errorf("no source image available")
+		result.ErrorMessage = result.Error.Error()
+		return finalizePagelayoutResult(result)
+	}
 
 	scenarioDir := filepath.Join(outRoot, sc.ID)
 	if err := os.MkdirAll(scenarioDir, 0o755); err != nil {
@@ -227,6 +291,20 @@ func runScenario(outRoot string, sc scenario) runResult {
 		result.ErrorMessage = result.Error.Error()
 		return finalizePagelayoutResult(result)
 	}
+
+	sourceName := "source.png"
+	if asset != nil && asset.Name != "" {
+		sourceName = fmt.Sprintf("source-%s.png", assetlib.Slugify(asset.Name))
+	}
+	sourcePath := filepath.Join(scenarioDir, sourceName)
+	writeStart := time.Now()
+	if err := writePNG(sourcePath, src); err != nil {
+		result.Error = fmt.Errorf("write source image: %w", err)
+		result.ErrorMessage = result.Error.Error()
+		return finalizePagelayoutResult(result)
+	}
+	result.addTiming("write_source_image", time.Since(writeStart))
+	result.SourceImage = filepath.ToSlash(filepath.Join(sc.ID, sourceName))
 
 	start = time.Now()
 	renderRes, err := renderer.RenderPage(renderer.RenderContext{
@@ -255,12 +333,7 @@ func runScenario(outRoot string, sc scenario) runResult {
 		startWrite := time.Now()
 		filename := fmt.Sprintf("%s.png", name)
 		outPath := filepath.Join(scenarioDir, filename)
-		fp, err := os.Create(outPath)
-		if err != nil {
-			return err
-		}
-		defer fp.Close()
-		if err := png.Encode(fp, img); err != nil {
+		if err := writePNG(outPath, img); err != nil {
 			return err
 		}
 		rel := filepath.ToSlash(filepath.Join(sc.ID, filename))
@@ -297,6 +370,22 @@ func runScenario(outRoot string, sc scenario) runResult {
 	result.ActualHeight = renderRes.Full.Bounds().Dy()
 
 	return finalizePagelayoutResult(result)
+}
+
+func writePNG(path string, img image.Image) error {
+	fp, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	defer fp.Close()
+	return png.Encode(fp, img)
+}
+
+func selectSourceImage(sc scenario, asset *assetlib.Asset) image.Image {
+	if asset != nil && asset.Image != nil {
+		return asset.Image
+	}
+	return makeSampleImage(sc.SourceWidth, sc.SourceHeight)
 }
 
 func finalizePagelayoutResult(res runResult) runResult {
@@ -421,6 +510,12 @@ th{background:rgba(15,23,42,0.05);font-weight:600;}
 
 		buf.WriteString("<ul class=\"meta\">\n")
 		buf.WriteString(fmt.Sprintf("<li>Source image: %dx%d px</li>\n", res.Scenario.SourceWidth, res.Scenario.SourceHeight))
+		if res.SourceAssetName != "" {
+			buf.WriteString(fmt.Sprintf("<li>Asset: %s</li>\n", template.HTMLEscapeString(res.SourceAssetName)))
+			if res.SourceAssetPath != "" {
+				buf.WriteString(fmt.Sprintf("<li>Asset path: %s</li>\n", template.HTMLEscapeString(res.SourceAssetPath)))
+			}
+		}
 		buf.WriteString(fmt.Sprintf("<li>Canvas: expected %dx%d px · actual %dx%d px</li>\n",
 			res.ExpectedWidth, res.ExpectedHeight, res.ActualWidth, res.ActualHeight))
 		buf.WriteString("</ul>\n")
@@ -440,6 +535,17 @@ th{background:rgba(15,23,42,0.05);font-weight:600;}
 				buf.WriteString(template.HTMLEscapeString(res.TimingJSON))
 				buf.WriteString("</pre>\n")
 			}
+		}
+
+		if res.SourceImage != "" {
+			caption := fmt.Sprintf("Source image (%dx%d px)", res.Scenario.SourceWidth, res.Scenario.SourceHeight)
+			if res.SourceAssetName != "" {
+				caption = fmt.Sprintf("%s · asset: %s", caption, res.SourceAssetName)
+			}
+			buf.WriteString("<figure class=\"source-image\">\n")
+			buf.WriteString(fmt.Sprintf("<img src=\"%s\" alt=\"Source image\" />\n", template.HTMLEscapeString(res.SourceImage)))
+			buf.WriteString(fmt.Sprintf("<figcaption>%s</figcaption>\n", template.HTMLEscapeString(caption)))
+			buf.WriteString("</figure>\n")
 		}
 
 		buf.WriteString("<div class=\"grid\">\n")

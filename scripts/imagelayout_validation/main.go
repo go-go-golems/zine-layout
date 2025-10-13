@@ -1,30 +1,31 @@
 package main
 
 import (
-    "bytes"
-    "context"
-    "encoding/json"
-    "flag"
-    "fmt"
-    "html/template"
-    "image"
-    "image/color"
-    "image/draw"
-    "image/png"
-    _ "image/jpeg"
-    _ "image/gif"
-    "math"
-    "os"
-    "os/exec"
-    "path/filepath"
-    "sort"
-    "strings"
-    "time"
+	"bytes"
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"html/template"
+	"image"
+	"image/color"
+	"image/draw"
+	_ "image/gif"
+	_ "image/jpeg"
+	"image/png"
+	"math"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
 
 	xdraw "golang.org/x/image/draw"
 
 	"github.com/go-go-golems/zine-layout/pkg/imagelayout"
 	"github.com/go-go-golems/zine-layout/pkg/imagelayout/engine"
+	assetlib "github.com/go-go-golems/zine-layout/scripts/internal/assets"
 )
 
 type scenario struct {
@@ -46,22 +47,24 @@ type validationResult struct {
 }
 
 type runResult struct {
-	Scenario      scenario
-	Size          sizeSpec
-	Command       string
-	RawOutput     []byte
-	Computation   *imagelayout.Computation
-	Inputs        engine.Inputs
-	Validation    validationResult
-	SourceImage   string
-	RenderedImage string
-	OverlayImage  string
-	TraceJSON     string
-	SettingsJSON  string
-	ResultJSON    string
-	Timings       []timingEntry
-	TimingJSON    string
-	Error         error
+	Scenario        scenario
+	Size            sizeSpec
+	Command         string
+	RawOutput       []byte
+	Computation     *imagelayout.Computation
+	Inputs          engine.Inputs
+	Validation      validationResult
+	SourceImage     string
+	RenderedImage   string
+	OverlayImage    string
+	TraceJSON       string
+	SettingsJSON    string
+	ResultJSON      string
+	Timings         []timingEntry
+	TimingJSON      string
+	Error           error
+	SourceAssetName string
+	SourceAssetPath string
 }
 
 type timingEntry struct {
@@ -69,7 +72,10 @@ type timingEntry struct {
 	Duration time.Duration
 }
 
-var preloadCursor int
+type inputVariant struct {
+	Size  sizeSpec
+	Asset *assetlib.Asset
+}
 
 func (r *runResult) addTiming(label string, dur time.Duration) {
 	if r == nil {
@@ -79,13 +85,13 @@ func (r *runResult) addTiming(label string, dur time.Duration) {
 }
 
 func main() {
-    var (
-        assetDir = flag.String("assets", "", "Optional directory of source images to reuse for validation runs")
-        limit    = flag.Int("limit", 0, "Optional limit on number of assets fetched from --assets directory (0=all)")
-    )
-    flag.Parse()
+	var (
+		assetDir = flag.String("assets", "", "Optional directory of source images to reuse for validation runs")
+		limit    = flag.Int("limit", 0, "Optional limit on number of assets fetched from --assets directory (0=all)")
+	)
+	flag.Parse()
 
-    scenarios := []scenario{
+	scenarios := []scenario{
 		{
 			ID:          "page-contain",
 			Name:        "Page / Contain",
@@ -178,21 +184,26 @@ func main() {
 		panic(err)
 	}
 
-    preload, err := loadCustomAssets(*assetDir, *limit)
-    if err != nil {
-        panic(err)
-    }
+	customAssets, err := assetlib.Load(*assetDir, *limit)
+	if err != nil {
+		panic(err)
+	}
 
-    var results []runResult
-    for _, sc := range scenarios {
-        for _, sz := range sizes {
-            res := executeScenario(cliPath, sc, sz, outputRoot, preload)
-            results = append(results, res)
-            if res.Error != nil {
-                fmt.Fprintf(os.Stderr, "scenario %s/%s failed: %v\n", sc.ID, sz.ID, res.Error)
-            }
-        }
-    }
+	variants := buildVariants(sizes, customAssets)
+	if len(variants) == 0 {
+		panic("no input variants available for imagelayout validation")
+	}
+
+	var results []runResult
+	for _, sc := range scenarios {
+		for _, variant := range variants {
+			res := executeScenario(cliPath, sc, variant, outputRoot)
+			results = append(results, res)
+			if res.Error != nil {
+				fmt.Fprintf(os.Stderr, "scenario %s/%s failed: %v\n", sc.ID, variant.Size.ID, res.Error)
+			}
+		}
+	}
 
 	if err := writeReport(outputRoot, results); err != nil {
 		panic(err)
@@ -228,14 +239,74 @@ func buildCLI(outputRoot string) (string, error) {
 	return binPath, nil
 }
 
-func executeScenario(cliPath string, sc scenario, sz sizeSpec, root string, preload []image.Image) runResult {
-	res := runResult{Scenario: sc, Size: sz}
+func buildVariants(defaults []sizeSpec, custom []assetlib.Asset) []inputVariant {
+	if len(custom) == 0 {
+		variants := make([]inputVariant, 0, len(defaults))
+		for _, sz := range defaults {
+			variants = append(variants, inputVariant{Size: sz})
+		}
+		return variants
+	}
 
-    start := time.Now()
-    img := inputImageForScenario(sc, sz, preload)
+	variants := make([]inputVariant, 0, len(custom))
+	for i := range custom {
+		asset := &custom[i]
+		bounds := asset.Image.Bounds()
+		width := bounds.Dx()
+		height := bounds.Dy()
+		if width <= 0 {
+			width = 1
+		}
+		if height <= 0 {
+			height = 1
+		}
+		id := fmt.Sprintf("asset-%02d-%s", asset.Index, assetlib.Slugify(asset.Name))
+		variants = append(variants, inputVariant{
+			Size: sizeSpec{
+				ID:     id,
+				Width:  width,
+				Height: height,
+			},
+			Asset: asset,
+		})
+	}
+	return variants
+}
+
+func sourceImageForVariant(sc scenario, variant inputVariant) (image.Image, *assetlib.Asset) {
+	if variant.Asset != nil {
+		return variant.Asset.Image, variant.Asset
+	}
+	seed := fmt.Sprintf("%s-%s", sc.ID, variant.Size.ID)
+	return synthesizeImage(seed, variant.Size), nil
+}
+
+func executeScenario(cliPath string, sc scenario, variant inputVariant, root string) runResult {
+	res := runResult{Scenario: sc, Size: variant.Size}
+
+	start := time.Now()
+	img, asset := sourceImageForVariant(sc, variant)
 	res.addTiming("synthesize_image", time.Since(start))
-	assetName := fmt.Sprintf("%s_%s.png", sc.ID, sz.ID)
-	assetPath := filepath.Join(root, "assets", assetName)
+	if img == nil {
+		res.TimingJSON = marshalTimings(res.Timings)
+		res.Error = fmt.Errorf("no source image available for scenario %s/%s", sc.ID, variant.Size.ID)
+		return res
+	}
+	if asset != nil {
+		res.SourceAssetName = asset.Name
+		res.SourceAssetPath = asset.Path
+	}
+
+	bounds := img.Bounds()
+	if w := bounds.Dx(); w > 0 {
+		res.Size.Width = w
+	}
+	if h := bounds.Dy(); h > 0 {
+		res.Size.Height = h
+	}
+
+	fileID := fmt.Sprintf("%s_%s", assetlib.Slugify(sc.ID), assetlib.Slugify(res.Size.ID))
+	assetPath := filepath.Join(root, "assets", fileID+".png")
 	start = time.Now()
 	if err := savePNG(assetPath, img); err != nil {
 		res.TimingJSON = marshalTimings(res.Timings)
@@ -245,11 +316,15 @@ func executeScenario(cliPath string, sc scenario, sz sizeSpec, root string, prel
 	res.addTiming("write_source_image", time.Since(start))
 	res.SourceImage = relPathFrom(root, assetPath)
 
-	cmdArgs := append([]string{"imagelayout", "compute", "--source-width", fmt.Sprint(sz.Width), "--source-height", fmt.Sprint(sz.Height)}, sc.Args...)
+	cmdArgs := append([]string{
+		"imagelayout", "compute",
+		"--source-width", fmt.Sprint(res.Size.Width),
+		"--source-height", fmt.Sprint(res.Size.Height),
+	}, sc.Args...)
 	res.Command = cliPath + " " + strings.Join(cmdArgs, " ")
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	fmt.Printf("Running %s/%s\n", sc.ID, sz.ID)
+	fmt.Printf("Running %s/%s\n", sc.ID, res.Size.ID)
 	cmd := exec.CommandContext(ctx, cliPath, cmdArgs...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -275,7 +350,7 @@ func executeScenario(cliPath string, sc scenario, sz sizeSpec, root string, prel
 	res.Computation = &comp
 
 	start = time.Now()
-	inputs, err := engine.InputsFromSettings(comp.Settings, imagelayout.ImageMeta{Width: sz.Width, Height: sz.Height})
+	inputs, err := engine.InputsFromSettings(comp.Settings, imagelayout.ImageMeta{Width: res.Size.Width, Height: res.Size.Height})
 	if err != nil {
 		res.TimingJSON = marshalTimings(res.Timings)
 		res.Error = fmt.Errorf("derive inputs: %w", err)
@@ -289,7 +364,7 @@ func executeScenario(cliPath string, sc scenario, sz sizeSpec, root string, prel
 	res.addTiming("validate_computation", time.Since(start))
 
 	start = time.Now()
-	renderRelPath, overlayRelPath, err := renderOutputs(root, sc.ID, sz.ID, img, comp, inputs)
+	renderRelPath, overlayRelPath, err := renderOutputs(root, sc.ID, res.Size.ID, img, comp, inputs)
 	if err != nil {
 		res.TimingJSON = marshalTimings(res.Timings)
 		res.Error = fmt.Errorf("render outputs: %w", err)
@@ -330,8 +405,8 @@ func savePNG(path string, img image.Image) error {
 }
 
 func synthesizeImage(seed string, sz sizeSpec) image.Image {
- img := image.NewRGBA(image.Rect(0, 0, sz.Width, sz.Height))
- baseColor := colorFromString(seed)
+	img := image.NewRGBA(image.Rect(0, 0, sz.Width, sz.Height))
+	baseColor := colorFromString(seed)
 	draw.Draw(img, img.Bounds(), &image.Uniform{C: baseColor}, image.Point{}, draw.Src)
 
 	// Add diagonal gradient overlay for visual cues
@@ -694,8 +769,17 @@ th { background: rgba(15, 23, 42, 0.05); font-weight: 600; }
         </details>
         <figure>
           <img src="{{.SourceImage}}" alt="Source image {{.Scenario.ID}} {{.Size.ID}}" />
-          <figcaption>Source ({{.Size.Width}}×{{.Size.Height}} px)</figcaption>
+          <figcaption>Source ({{.Size.Width}}×{{.Size.Height}} px){{if .SourceAssetName}} · asset: {{.SourceAssetName}}{{end}}</figcaption>
         </figure>
+        {{if or .SourceAssetName .SourceAssetPath}}
+        <details>
+          <summary>Source asset details</summary>
+          <ul>
+            {{if .SourceAssetName}}<li>Name: {{.SourceAssetName}}</li>{{end}}
+            {{if .SourceAssetPath}}<li>Path: {{.SourceAssetPath}}</li>{{end}}
+          </ul>
+        </details>
+        {{end}}
         <figure>
           <img src="{{.OverlayImage}}" alt="Crop overlay {{.Scenario.ID}} {{.Size.ID}}" />
           <figcaption>Crop overlay</figcaption>

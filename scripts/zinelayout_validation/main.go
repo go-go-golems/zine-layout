@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"html/template"
 	"image"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/go-go-golems/zine-layout/pkg/app"
 	"github.com/go-go-golems/zine-layout/pkg/zinelayout"
+	assetlib "github.com/go-go-golems/zine-layout/scripts/internal/assets"
 )
 
 // scenario describes a page layout configuration exercised by the harness.
@@ -57,6 +59,8 @@ type imageInfo struct {
 	DisplayPath string
 	Width       int
 	Height      int
+	AssetName   string
+	AssetPath   string
 }
 
 type pageResult struct {
@@ -121,6 +125,28 @@ type timingRow struct {
 	Duration string
 }
 
+type assetProvider struct {
+	assets []assetlib.Asset
+	cursor int
+}
+
+func newAssetProvider(assets []assetlib.Asset) *assetProvider {
+	return &assetProvider{assets: assets}
+}
+
+func (p *assetProvider) nextSet(count int) []*assetlib.Asset {
+	if p == nil || len(p.assets) == 0 || count <= 0 {
+		return nil
+	}
+	out := make([]*assetlib.Asset, 0, count)
+	for i := 0; i < count; i++ {
+		idx := p.cursor % len(p.assets)
+		out = append(out, &p.assets[idx])
+		p.cursor++
+	}
+	return out
+}
+
 func (r *runResult) addTiming(label string, dur time.Duration) {
 	if r == nil {
 		return
@@ -136,6 +162,10 @@ func (p *pageResult) addTiming(label string, dur time.Duration) {
 }
 
 func main() {
+	assetDir := flag.String("assets", "", "Optional directory with source images to use for zine layout validation runs")
+	limit := flag.Int("limit", 0, "Optional limit on number of assets loaded from --assets (0 = all)")
+	flag.Parse()
+
 	scenarios := []scenario{
 		{
 			ID:          "single-portrait",
@@ -316,6 +346,12 @@ output_pages:
 		{ID: "square", Width: 2800, Height: 2800},
 	}
 
+	customAssets, err := assetlib.Load(*assetDir, *limit)
+	if err != nil {
+		panic(err)
+	}
+	provider := newAssetProvider(customAssets)
+
 	outputRoot, err := prepareOutputRoot()
 	if err != nil {
 		panic(err)
@@ -339,7 +375,7 @@ output_pages:
 	var results []runResult
 	for _, sc := range scenarios {
 		for _, sz := range sizes {
-			res := executeScenario(cliPath, sc, sz, outputRoot)
+			res := executeScenario(cliPath, sc, sz, outputRoot, provider)
 			results = append(results, res)
 			if res.Error != nil {
 				fmt.Fprintf(os.Stderr, "scenario %s/%s failed: %v\n", sc.ID, sz.ID, res.Error)
@@ -377,7 +413,7 @@ func buildCLI(outputRoot string) (string, error) {
 	return binPath, nil
 }
 
-func executeScenario(cliPath string, sc scenario, sz sizeSpec, root string) runResult {
+func executeScenario(cliPath string, sc scenario, sz sizeSpec, root string, provider *assetProvider) runResult {
 	res := runResult{Scenario: sc, Size: sz}
 	start := time.Now()
 	layouts, err := app.LoadLayoutsFromSpec(sc.SpecPath, map[string]interface{}{})
@@ -406,7 +442,7 @@ func executeScenario(cliPath string, sc scenario, sz sizeSpec, root string) runR
 	}
 
 	start = time.Now()
-	images, err := synthesizeInputs(sc.ID, sz, maxInput, root)
+	images, err := synthesizeInputs(sc.ID, sz, maxInput, root, provider)
 	res.addTiming("synthesize_inputs", time.Since(start))
 	if err != nil {
 		res.Error = err
@@ -468,14 +504,20 @@ func executeScenario(cliPath string, sc scenario, sz sizeSpec, root string) runR
 	return finalizeRunResult(res)
 }
 
-func synthesizeInputs(scenarioID string, sz sizeSpec, count int, root string) ([]imageInfo, error) {
-	var infos []imageInfo
-	for i := 0; i < count; i++ {
-		img := synthesizeImage(fmt.Sprintf("%s-%d", scenarioID, i), sz.Width, sz.Height)
-		name := fmt.Sprintf("%s_%s_input%02d.png", scenarioID, sz.ID, i+1)
+func synthesizeInputs(scenarioID string, sz sizeSpec, count int, root string, provider *assetProvider) ([]imageInfo, error) {
+	if count <= 0 {
+		return nil, nil
+	}
+
+	selected := provider.nextSet(count)
+	infos := make([]imageInfo, 0, count)
+
+	useSynthetic := func(idx int) error {
+		img := synthesizeImage(fmt.Sprintf("%s-%d", scenarioID, idx), sz.Width, sz.Height)
+		name := fmt.Sprintf("%s_%s_input%02d.png", scenarioID, sz.ID, idx+1)
 		path := filepath.Join(root, "assets", name)
 		if err := savePNG(path, img); err != nil {
-			return nil, fmt.Errorf("save input %d: %w", i, err)
+			return fmt.Errorf("save synthetic input %d: %w", idx, err)
 		}
 		infos = append(infos, imageInfo{
 			Path:        path,
@@ -483,7 +525,53 @@ func synthesizeInputs(scenarioID string, sz sizeSpec, count int, root string) ([
 			Width:       sz.Width,
 			Height:      sz.Height,
 		})
+		return nil
 	}
+
+	if len(selected) == 0 {
+		for i := 0; i < count; i++ {
+			if err := useSynthetic(i); err != nil {
+				return nil, err
+			}
+		}
+		return infos, nil
+	}
+
+	for i := 0; i < count; i++ {
+		asset := selected[i%len(selected)]
+		if asset == nil || asset.Image == nil {
+			if err := useSynthetic(i); err != nil {
+				return nil, err
+			}
+			continue
+		}
+
+		name := fmt.Sprintf("%s_%s_input%02d.png", scenarioID, sz.ID, i+1)
+		path := filepath.Join(root, "assets", name)
+		if err := savePNG(path, asset.Image); err != nil {
+			return nil, fmt.Errorf("write asset input %d (%s): %w", i, asset.Path, err)
+		}
+
+		bounds := asset.Image.Bounds()
+		width := bounds.Dx()
+		height := bounds.Dy()
+		if width <= 0 || height <= 0 {
+			if err := useSynthetic(i); err != nil {
+				return nil, err
+			}
+			continue
+		}
+
+		infos = append(infos, imageInfo{
+			Path:        path,
+			DisplayPath: relPathFrom(root, path),
+			Width:       width,
+			Height:      height,
+			AssetName:   asset.Name,
+			AssetPath:   asset.Path,
+		})
+	}
+
 	return infos, nil
 }
 
@@ -961,10 +1049,22 @@ code { background: rgba(15, 23, 42, 0.08); padding: 0.1rem 0.35rem; border-radiu
         <details>
           <summary>Inputs</summary>
           <table>
-            <thead><tr><th>#</th><th>Path</th><th>Size</th></tr></thead>
+            <thead><tr><th>#</th><th>Image</th><th>Size</th><th>Asset</th></tr></thead>
             <tbody>
               {{range $idx, $img := .InputImages}}
-              <tr><td>{{$idx | inc}}</td><td>{{$img.DisplayPath}}</td><td>{{$img.Width}}×{{$img.Height}}</td></tr>
+              <tr>
+                <td>{{$idx | inc}}</td>
+                <td>{{$img.DisplayPath}}</td>
+                <td>{{$img.Width}}×{{$img.Height}}</td>
+                <td>
+                  {{if $img.AssetName}}
+                    {{$img.AssetName}}
+                    {{if $img.AssetPath}}<br/><small>{{$img.AssetPath}}</small>{{end}}
+                  {{else}}
+                    synthetic
+                  {{end}}
+                </td>
+              </tr>
               {{end}}
             </tbody>
           </table>
