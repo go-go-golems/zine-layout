@@ -17,6 +17,12 @@ This index highlights the primary entry points for working on image layout behav
 - **`pkg/pagelayout/settings.go`** – Page-level sizing helpers (content rectangles, margins, spreads, border metadata).
 - **`pkg/pagelayout/renderer/renderer.go`** – Renders laid-out pages. Accepts an optional `imagelayout.ViewportResult` to crop images before scaling into the page content area and produces multiple variants (full, thumbnail, left/right spreads).
 
+## Frontend UI (`web`)
+- **`web/src/views/ProjectDetail.tsx`** – Host view that mounts the assets, image layout, page layout, and zine tabs for a project.
+- **`web/src/views/tabs/ImageLayoutsTab.tsx`** – Template editor and laid-out image manager. Auto-syncs preview overrides as form controls change, shows live computation diagnostics, and debounces PNG fetches against `/api/laid-out-images/:id/preview`.
+- **`web/src/api.ts`** – RTK Query definitions for the REST API; mutations for laid-out images return the computation payload used by the preview panel.
+- **`web/src/components/SliderInput.tsx`** / **`web/src/components/AnchorGrid.tsx`** – Shared UI controls that drive template margin, scale, and anchor presets inside the image layout editor.
+
 ## Validation & QA Utilities (`scripts`)
 - **`scripts/imagelayout_validation/main.go`** – Generates synthetic test images, invokes `zine-layout imagelayout compute` across page, crop, and fit templates, validates geometry against the derived engine inputs, renders the resulting placements, and emits a rich HTML report (stored under `ttmp/<date>/imagelayout-validation/index.html`). Useful for manual inspection of algorithm behaviour.
 - **`scripts/pagelayout_validation/main.go`** – Exercises representative page layout scenarios directly against `pkg/pagelayout/renderer`, renders multiple placement variants (fill, snap, absolute, spreads), and assembles an HTML report in `ttmp/<date>/pagelayout-validation/index.html` to confirm canvas dimensions and target placement geometry.

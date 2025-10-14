@@ -27,3 +27,5 @@
 - Tweaked ImageLayouts thumbnails to wrap rendered PNGs with a border so white margins show against the card background, and mirrored the styling on the large and drawer previews for consistency.
 - Hardened template deletion flow: warn when a template still owns laid-out images, cascade-delete those layouts on confirmation, and surface an alert if any step fails to avoid foreign key explosions.
 - Backend route now calls a layout-service helper that removes dependent laid-out images (using the new `ListByTemplate` repo method) before dropping the template, ensuring FK constraints can't block API-driven deletions.
+- Reinstated the Page Layout template builder: users can define page dimensions, margins, spreads, positioning mode, and border options inside a dedicated form (global/project scopes supported), with cards for existing templates and guarded deletion that cleans up dependent pages.
+- Fixed page preview rendering stalls by always requesting `/preview` thumbnails for cards, cache-busting with `updated_at`, and layering a loading/error overlay so the UI no longer idles on “Rendering…” without issuing the PNG fetch.

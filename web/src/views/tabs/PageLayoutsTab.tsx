@@ -1,9 +1,14 @@
 import React, { useState, useMemo } from 'react';
-import { Button, Card, CardBody, CardHeader } from '../../components/ui';
+import { Button, Card, CardBody, CardHeader, Input } from '../../components/ui';
+import { SliderInput } from '../../components/SliderInput';
+import { AnchorGrid } from '../../components/AnchorGrid';
 import {
   useGetPageTemplatesQuery,
   useGetLaidOutPagesQuery,
   useGetLaidOutImagesQuery,
+  useCreatePageTemplateMutation,
+  useCreateGlobalPageTemplateMutation,
+  useDeletePageTemplateMutation,
   useCreateLaidOutPageMutation,
   useUpdateLaidOutPageMutation,
   useDeleteLaidOutPageMutation,
@@ -22,6 +27,9 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
   const laidOutPagesQuery = useGetLaidOutPagesQuery({ projectId });
   const laidOutImagesQuery = useGetLaidOutImagesQuery({ projectId });
 
+  const [createPageTemplate] = useCreatePageTemplateMutation();
+  const [createGlobalPageTemplate] = useCreateGlobalPageTemplateMutation();
+  const [deletePageTemplate] = useDeletePageTemplateMutation();
   const [createLaidOutPage] = useCreateLaidOutPageMutation();
   const [updateLaidOutPage] = useUpdateLaidOutPageMutation();
   const [deleteLaidOutPage] = useDeleteLaidOutPageMutation();
@@ -32,9 +40,39 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
   const laidOutImages = useMemo(() => laidOutImagesQuery.data ?? [], [laidOutImagesQuery.data]);
 
   // UI state
+  const [isCreatingTemplate, setIsCreatingTemplate] = useState(false);
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>('');
   const [selectedPageId, setSelectedPageId] = useState<string | null>(null);
   const [selectedLaidOutImageId, setSelectedLaidOutImageId] = useState<string>('');
+  const [pagePreviewState, setPagePreviewState] = useState<
+    Record<string, { status: 'loading' | 'ready' | 'error'; updatedAt?: string }>
+  >({});
+
+  // Template form state
+  const [templateName, setTemplateName] = useState('');
+  const [templateDescription, setTemplateDescription] = useState('');
+  const [isGlobalTemplate, setIsGlobalTemplate] = useState(false);
+  const [pageWidth, setPageWidth] = useState(8.5);
+  const [pageHeight, setPageHeight] = useState(11);
+  const [dpi, setDpi] = useState(300);
+  const [uniformMargins, setUniformMargins] = useState(true);
+  const [marginAll, setMarginAll] = useState(0.5);
+  const [marginTop, setMarginTop] = useState(0.5);
+  const [marginRight, setMarginRight] = useState(0.5);
+  const [marginBottom, setMarginBottom] = useState(0.5);
+  const [marginLeft, setMarginLeft] = useState(0.5);
+  const [positioningMode, setPositioningMode] = useState<'fill' | 'snap' | 'absolute'>('fill');
+  const [anchorPreset, setAnchorPreset] = useState('center');
+  const [isSpread, setIsSpread] = useState(false);
+  const [gutterWidth, setGutterWidth] = useState(0.25);
+  const [gutterOverlap, setGutterOverlap] = useState(0);
+  const [borderEnabled, setBorderEnabled] = useState(false);
+  const [borderColor, setBorderColor] = useState('#000000');
+  const [borderType, setBorderType] = useState<'plain' | 'dotted' | 'dashed' | 'corner'>('plain');
+  const [imageX, setImageX] = useState(0);
+  const [imageY, setImageY] = useState(0);
+  const [imageWidth, setImageWidth] = useState(4);
+  const [imageHeight, setImageHeight] = useState(6);
 
   const selectedTemplate = useMemo(
     () => pageTemplates.find((t) => t.id === selectedTemplateId),
@@ -51,6 +89,151 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
       setSelectedTemplateId(pageTemplates[0]!.id);
     }
   }, [pageTemplates, selectedTemplateId]);
+
+  React.useEffect(() => {
+    setPagePreviewState((prev) => {
+      const next: Record<string, { status: 'loading' | 'ready' | 'error'; updatedAt?: string }> = {
+        ...prev,
+      };
+      const seen = new Set<string>();
+      for (const page of laidOutPages) {
+        seen.add(page.id);
+        const updatedAt = page.updated_at ?? page.created_at ?? '';
+        const prevEntry = prev[page.id];
+        if (!prevEntry || prevEntry.updatedAt !== updatedAt) {
+          next[page.id] = { status: 'loading', updatedAt };
+        }
+      }
+      for (const id of Object.keys(next)) {
+        if (!seen.has(id)) {
+          delete next[id];
+        }
+      }
+      return next;
+    });
+  }, [laidOutPages]);
+
+  const resetTemplateForm = () => {
+    setTemplateName('');
+    setTemplateDescription('');
+    setIsGlobalTemplate(false);
+    setPageWidth(8.5);
+    setPageHeight(11);
+    setDpi(300);
+    setUniformMargins(true);
+    setMarginAll(0.5);
+    setMarginTop(0.5);
+    setMarginRight(0.5);
+    setMarginBottom(0.5);
+    setMarginLeft(0.5);
+    setPositioningMode('fill');
+    setAnchorPreset('center');
+    setIsSpread(false);
+    setGutterWidth(0.25);
+    setGutterOverlap(0);
+    setBorderEnabled(false);
+    setBorderColor('#000000');
+    setBorderType('plain');
+    setImageX(0);
+    setImageY(0);
+    setImageWidth(4);
+    setImageHeight(6);
+  };
+
+  const buildTemplatePayload = () => {
+    const margins = {
+      top: uniformMargins ? marginAll : marginTop,
+      right: uniformMargins ? marginAll : marginRight,
+      bottom: uniformMargins ? marginAll : marginBottom,
+      left: uniformMargins ? marginAll : marginLeft,
+    };
+    const payload: Record<string, unknown> = {
+      pageWidthIn: pageWidth,
+      pageHeightIn: pageHeight,
+      dpi,
+      marginTopIn: margins.top,
+      marginRightIn: margins.right,
+      marginBottomIn: margins.bottom,
+      marginLeftIn: margins.left,
+      positioningMode,
+      anchorPreset,
+      isSpread,
+      gutterWidthIn: isSpread ? gutterWidth : 0,
+      gutterOverlapIn: isSpread ? gutterOverlap : 0,
+      borderEnabled,
+      borderColor,
+      borderType,
+    };
+    if (positioningMode === 'absolute') {
+      payload.imageXIn = imageX;
+      payload.imageYIn = imageY;
+      payload.imageWidthIn = imageWidth;
+      payload.imageHeightIn = imageHeight;
+    }
+    return payload;
+  };
+
+  const handleCreateTemplate = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const templatePayload = buildTemplatePayload();
+    try {
+      const created = await (isGlobalTemplate
+        ? createGlobalPageTemplate({
+            name: templateName || 'Untitled Page Template',
+            description: templateDescription || undefined,
+            template: templatePayload,
+          }).unwrap()
+        : createPageTemplate({
+            projectId,
+            name: templateName || 'Untitled Page Template',
+            description: templateDescription || undefined,
+            template: templatePayload,
+          }).unwrap());
+      setIsCreatingTemplate(false);
+      resetTemplateForm();
+      if (created?.id) {
+        setSelectedTemplateId(created.id);
+      }
+    } catch (err) {
+      console.error('Failed to create page template', err);
+      alert('Failed to create page template. Check the fields and try again.');
+    }
+  };
+
+  const handleDeleteTemplate = async (template: PageTemplate) => {
+    const dependentPages = laidOutPages.filter((page) => page.page_template_id === template.id);
+    const confirmMessage =
+      dependentPages.length > 0
+        ? `Template "${template.name}" is used by ${dependentPages.length} page(s). Deleting it will also remove those pages. Continue?`
+        : `Delete template "${template.name}"?`;
+    if (!window.confirm(confirmMessage)) return;
+
+    try {
+      for (const page of dependentPages) {
+        await deleteLaidOutPage({ pageId: page.id, projectId }).unwrap();
+      }
+      await deletePageTemplate({
+        templateId: template.id,
+        scopeKey: template.project_id ?? 'global',
+      }).unwrap();
+      if (selectedTemplateId === template.id) {
+        setSelectedTemplateId('');
+      }
+    } catch (err) {
+      console.error('Failed to delete page template', err);
+      alert('Unable to delete page template. Please try again.');
+    }
+  };
+
+  const formatTemplateDimensions = (template: PageTemplate) => {
+    const settings = template.template as Record<string, any>;
+    const width =
+      settings?.pageWidthIn ?? settings?.page_width_in ?? settings?.PageWidthIn ?? pageWidth;
+    const height =
+      settings?.pageHeightIn ?? settings?.page_height_in ?? settings?.PageHeightIn ?? pageHeight;
+    const templateDpi = settings?.dpi ?? settings?.DPI ?? dpi;
+    return `${width}" × ${height}" @ ${templateDpi} DPI`;
+  };
 
   const handleCreatePage = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -88,7 +271,18 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
   };
 
   const getPagePreviewUrl = (page: LaidOutPage, variant: string = 'thumbnail') => {
-    return `/api/laid-out-pages/${encodeURIComponent(page.id)}/preview?variant=${variant}`;
+    const params = new URLSearchParams();
+    if (variant) params.set('variant', variant);
+    const updatedAt = page.updated_at ?? page.created_at;
+    if (updatedAt) {
+      const timestamp = Number.isNaN(Date.parse(updatedAt))
+        ? Date.now().toString()
+        : new Date(updatedAt).getTime().toString();
+      params.set('v', timestamp);
+    }
+    const query = params.toString();
+    const suffix = query ? `?${query}` : '';
+    return `/api/laid-out-pages/${encodeURIComponent(page.id)}/preview${suffix}`;
   };
 
   return (
@@ -101,6 +295,388 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
             Create pages from laid-out images using templates
           </p>
         </div>
+      </div>
+
+      {/* Page Templates Section */}
+      <div>
+        <div className="flex items-center justify-between mb-6">
+          <div>
+            <h3 className="text-xl font-semibold text-gray-900">Page Templates</h3>
+            <p className="text-sm text-gray-500 mt-1">
+              Define reusable page dimensions, margins, and placement rules
+            </p>
+          </div>
+          <Button
+            variant={isCreatingTemplate ? 'secondary' : 'primary'}
+            onClick={() => {
+              if (isCreatingTemplate) {
+                setIsCreatingTemplate(false);
+                resetTemplateForm();
+              } else {
+                setIsCreatingTemplate(true);
+              }
+            }}
+          >
+            {isCreatingTemplate ? 'Cancel' : '+ Create Template'}
+          </Button>
+        </div>
+
+        {!isCreatingTemplate && (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {pageTemplates.map((template) => (
+              <Card
+                key={template.id}
+                className={`border-2 cursor-pointer transition-all ${
+                  selectedTemplateId === template.id
+                    ? 'border-primary-500 shadow-md'
+                    : 'border-gray-200 hover:border-primary-300'
+                }`}
+                onClick={() => setSelectedTemplateId(template.id)}
+              >
+                <CardBody className="space-y-3">
+                  <div className="flex items-start justify-between">
+                    <div>
+                      <p className="text-xs uppercase tracking-wide text-gray-400 mb-1">
+                        {template.scope === 'global' ? '🌐 Global' : '📁 Project'}
+                      </p>
+                      <h4 className="text-lg font-semibold text-gray-900">{template.name}</h4>
+                    </div>
+                  </div>
+                  {template.description && (
+                    <p className="text-sm text-gray-600">{template.description}</p>
+                  )}
+                  <div className="text-xs text-gray-500">
+                    {formatTemplateDimensions(template)}
+                  </div>
+                  <div className="flex space-x-2 pt-2">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setSelectedTemplateId(template.id);
+                      }}
+                    >
+                      Select
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        handleDeleteTemplate(template);
+                      }}
+                    >
+                      Delete
+                    </Button>
+                  </div>
+                </CardBody>
+              </Card>
+            ))}
+            {pageTemplates.length === 0 && (
+              <div className="col-span-full text-center py-12 text-gray-500">
+                <p className="text-sm">No page templates yet. Create one to get started.</p>
+              </div>
+            )}
+          </div>
+        )}
+
+        {isCreatingTemplate && (
+          <Card>
+            <CardHeader>
+              <h4 className="text-lg font-semibold text-gray-900">Create Page Template</h4>
+            </CardHeader>
+            <CardBody>
+              <form onSubmit={handleCreateTemplate} className="grid lg:grid-cols-2 gap-8">
+                <div className="space-y-6">
+                  <div className="space-y-4">
+                    <Input
+                      label="Template Name"
+                      value={templateName}
+                      onChange={(e) => setTemplateName(e.target.value)}
+                      placeholder="e.g., Letter Portrait with Borders"
+                      required
+                    />
+                    <Input
+                      label="Description (optional)"
+                      value={templateDescription}
+                      onChange={(e) => setTemplateDescription(e.target.value)}
+                      placeholder="Describe the intended use and finish"
+                    />
+                    <label className="flex items-center space-x-2 text-sm font-medium text-gray-700">
+                      <input
+                        type="checkbox"
+                        checked={isGlobalTemplate}
+                        onChange={(e) => setIsGlobalTemplate(e.target.checked)}
+                        className="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+                      />
+                      <span>Make this a global template</span>
+                    </label>
+                  </div>
+
+                  <hr className="border-gray-200" />
+
+                  <div className="grid grid-cols-2 gap-4">
+                    <Input
+                      label="Page Width (in)"
+                      type="number"
+                      min={0.1}
+                      step={0.1}
+                      value={pageWidth}
+                      onChange={(e) => setPageWidth(parseFloat(e.target.value) || 0)}
+                    />
+                    <Input
+                      label="Page Height (in)"
+                      type="number"
+                      min={0.1}
+                      step={0.1}
+                      value={pageHeight}
+                      onChange={(e) => setPageHeight(parseFloat(e.target.value) || 0)}
+                    />
+                    <Input
+                      label="DPI"
+                      type="number"
+                      min={72}
+                      step={1}
+                      value={dpi}
+                      onChange={(e) => setDpi(parseInt(e.target.value) || 300)}
+                    />
+                  </div>
+
+                  <div className="space-y-3">
+                    <label className="flex items-center space-x-2 text-sm font-medium text-gray-700">
+                      <input
+                        type="checkbox"
+                        checked={uniformMargins}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setUniformMargins(checked);
+                        if (checked) {
+                          setMarginAll(marginTop);
+                          setMarginRight(marginTop);
+                          setMarginBottom(marginTop);
+                          setMarginLeft(marginTop);
+                        }
+                      }}
+                        className="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+                      />
+                      <span>Use uniform margins</span>
+                    </label>
+                    {uniformMargins ? (
+                      <SliderInput
+                        label="Margins"
+                        value={marginAll}
+                        onChange={(val) => {
+                          setMarginAll(val);
+                          setMarginTop(val);
+                          setMarginRight(val);
+                          setMarginBottom(val);
+                          setMarginLeft(val);
+                        }}
+                        min={0}
+                        max={2}
+                        step={0.05}
+                        unit="in"
+                      />
+                    ) : (
+                      <div className="grid grid-cols-2 gap-3">
+                        <SliderInput
+                          label="Top"
+                          value={marginTop}
+                          onChange={setMarginTop}
+                          min={0}
+                          max={2}
+                          step={0.05}
+                          unit="in"
+                        />
+                        <SliderInput
+                          label="Right"
+                          value={marginRight}
+                          onChange={setMarginRight}
+                          min={0}
+                          max={2}
+                          step={0.05}
+                          unit="in"
+                        />
+                        <SliderInput
+                          label="Bottom"
+                          value={marginBottom}
+                          onChange={setMarginBottom}
+                          min={0}
+                          max={2}
+                          step={0.05}
+                          unit="in"
+                        />
+                        <SliderInput
+                          label="Left"
+                          value={marginLeft}
+                          onChange={setMarginLeft}
+                          min={0}
+                          max={2}
+                          step={0.05}
+                          unit="in"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                      Positioning Mode
+                    </label>
+                    <select
+                      value={positioningMode}
+                      onChange={(e) =>
+                        setPositioningMode(e.target.value as 'fill' | 'snap' | 'absolute')
+                      }
+                      className="w-full border border-gray-300 rounded-md px-3 py-2 focus:border-primary-500 focus:ring-1 focus:ring-primary-500"
+                    >
+                      <option value="fill">Fill (fit image into content area)</option>
+                      <option value="snap">Snap (grid-aligned fill)</option>
+                      <option value="absolute">Absolute (explicit coordinates)</option>
+                    </select>
+                  </div>
+
+                  {positioningMode === 'absolute' && (
+                    <div className="grid grid-cols-2 gap-4">
+                      <Input
+                        label="Image X (in)"
+                        type="number"
+                        step={0.1}
+                        value={imageX}
+                        onChange={(e) => setImageX(parseFloat(e.target.value) || 0)}
+                      />
+                      <Input
+                        label="Image Y (in)"
+                        type="number"
+                        step={0.1}
+                        value={imageY}
+                        onChange={(e) => setImageY(parseFloat(e.target.value) || 0)}
+                      />
+                      <Input
+                        label="Image Width (in)"
+                        type="number"
+                        min={0.1}
+                        step={0.1}
+                        value={imageWidth}
+                        onChange={(e) => setImageWidth(parseFloat(e.target.value) || 0)}
+                      />
+                      <Input
+                        label="Image Height (in)"
+                        type="number"
+                        min={0.1}
+                        step={0.1}
+                        value={imageHeight}
+                        onChange={(e) => setImageHeight(parseFloat(e.target.value) || 0)}
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-6">
+                  <div>
+                    <h5 className="text-sm font-semibold text-gray-700 uppercase tracking-wide mb-3">
+                      Anchor Preset
+                    </h5>
+                    <AnchorGrid value={anchorPreset} onChange={setAnchorPreset} />
+                  </div>
+
+                  <div className="space-y-3">
+                    <label className="flex items-center space-x-2 text-sm font-medium text-gray-700">
+                      <input
+                        type="checkbox"
+                        checked={isSpread}
+                        onChange={(e) => setIsSpread(e.target.checked)}
+                        className="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+                      />
+                      <span>Combined Spread</span>
+                    </label>
+                    {isSpread && (
+                      <div className="grid grid-cols-2 gap-4">
+                        <SliderInput
+                          label="Gutter Width"
+                          value={gutterWidth}
+                          onChange={setGutterWidth}
+                          min={0}
+                          max={2}
+                          step={0.05}
+                          unit="in"
+                        />
+                        <SliderInput
+                          label="Gutter Overlap"
+                          value={gutterOverlap}
+                          onChange={setGutterOverlap}
+                          min={0}
+                          max={1}
+                          step={0.05}
+                          unit="in"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-3">
+                    <label className="flex items-center space-x-2 text-sm font-medium text-gray-700">
+                      <input
+                        type="checkbox"
+                        checked={borderEnabled}
+                        onChange={(e) => setBorderEnabled(e.target.checked)}
+                        className="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+                      />
+                      <span>Draw border on rendered page</span>
+                    </label>
+                    {borderEnabled && (
+                      <div className="grid grid-cols-2 gap-4">
+                        <div>
+                          <label className="block text-sm font-medium text-gray-700 mb-2">
+                            Border Color
+                          </label>
+                          <input
+                            type="color"
+                            value={borderColor}
+                            onChange={(e) => setBorderColor(e.target.value)}
+                            className="h-10 w-full border border-gray-300 rounded-md"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-sm font-medium text-gray-700 mb-2">
+                            Border Style
+                          </label>
+                          <select
+                            value={borderType}
+                            onChange={(e) =>
+                              setBorderType(e.target.value as 'plain' | 'dotted' | 'dashed' | 'corner')
+                            }
+                            className="w-full border border-gray-300 rounded-md px-3 py-2 focus:border-primary-500 focus:ring-1 focus:ring-primary-500"
+                          >
+                            <option value="plain">Plain</option>
+                            <option value="dotted">Dotted</option>
+                            <option value="dashed">Dashed</option>
+                            <option value="corner">Corner Guides</option>
+                          </select>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex justify-end space-x-3 pt-4">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={() => {
+                        resetTemplateForm();
+                        setIsCreatingTemplate(false);
+                      }}
+                    >
+                      Cancel
+                    </Button>
+                    <Button type="submit">Create Template</Button>
+                  </div>
+                </div>
+              </form>
+            </CardBody>
+          </Card>
+        )}
       </div>
 
       {/* Create Page Form */}
@@ -187,24 +763,45 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
                 >
                   <CardBody className="space-y-3">
                     {/* Page Preview */}
-                    <div className="aspect-[4/5] bg-gray-100 rounded overflow-hidden flex items-center justify-center border border-gray-200">
-                      {page.result ? (
-                        <img
-                          src={getPagePreviewUrl(page, 'thumbnail')}
-                          alt={`Page ${page.id}`}
-                          className="w-full h-full object-cover"
-                          onError={(e) => {
-                            // Fallback if preview not available
-                            (e.target as HTMLImageElement).style.display = 'none';
-                            (e.target as HTMLImageElement).parentElement!.innerHTML = '<div class="text-gray-400 text-center"><div class="text-2xl mb-2">📄</div><div class="text-xs">Preview not available</div></div>';
-                          }}
-                        />
-                      ) : (
-                        <div className="text-gray-400 text-center">
-                          <div className="text-2xl mb-2">📄</div>
-                          <div className="text-xs">Rendering...</div>
-                        </div>
-                      )}
+                    <div className="relative aspect-[4/5] bg-gray-100 rounded overflow-hidden flex items-center justify-center border border-gray-200">
+                      <img
+                        key={`${page.id}-${page.updated_at ?? page.created_at ?? ''}`}
+                        src={getPagePreviewUrl(page, 'thumbnail')}
+                        alt={`Page ${page.id}`}
+                        className="w-full h-full object-contain border border-gray-300"
+                        onLoad={() =>
+                          setPagePreviewState((prev) => ({
+                            ...prev,
+                            [page.id]: { status: 'ready', updatedAt: prev[page.id]?.updatedAt },
+                          }))
+                        }
+                        onError={(e) => {
+                          (e.target as HTMLImageElement).style.visibility = 'hidden';
+                          setPagePreviewState((prev) => ({
+                            ...prev,
+                            [page.id]: { status: 'error', updatedAt: prev[page.id]?.updatedAt },
+                          }));
+                        }}
+                      />
+                      {(() => {
+                        const status = pagePreviewState[page.id]?.status ?? 'loading';
+                        if (status === 'ready') return null;
+                        return (
+                          <div className="absolute inset-0 flex items-center justify-center bg-gray-100 text-gray-500 text-xs">
+                            {status === 'loading' ? (
+                              <div className="text-center space-y-1">
+                                <div className="text-2xl">⏳</div>
+                                <div>Rendering preview…</div>
+                              </div>
+                            ) : (
+                              <div className="text-center space-y-1 text-gray-400">
+                                <div className="text-2xl">📄</div>
+                                <div>Preview not available</div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
 
                     <div>
