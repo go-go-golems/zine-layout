@@ -45,9 +45,8 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
   const [selectedPageId, setSelectedPageId] = useState<string | null>(null);
   const [selectedLaidOutImageId, setSelectedLaidOutImageId] = useState<string>('');
   const [pagePreviewState, setPagePreviewState] = useState<
-    Record<string, { status: 'loading' | 'ready' | 'error'; updatedAt?: string }>
+    Record<string, { status: 'loading' | 'ready' | 'error'; updatedAt?: string; version: string }>
   >({});
-
   // Template form state
   const [templateName, setTemplateName] = useState('');
   const [templateDescription, setTemplateDescription] = useState('');
@@ -89,6 +88,61 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
       setSelectedTemplateId(pageTemplates[0]!.id);
     }
   }, [pageTemplates, selectedTemplateId]);
+
+  React.useEffect(() => {
+    setPagePreviewState((prev) => {
+      const next: Record<
+        string,
+        { status: 'loading' | 'ready' | 'error'; updatedAt?: string; version: string }
+      > = {};
+      let changed = false;
+      const seen = new Set<string>();
+
+      const computeVersion = (updatedAt: string | undefined) => {
+        if (!updatedAt) {
+          return `${Date.now()}`;
+        }
+        const parsed = Date.parse(updatedAt);
+        return Number.isNaN(parsed) ? `${Date.now()}` : `${parsed}`;
+      };
+
+      for (const page of laidOutPages) {
+        seen.add(page.id);
+        const updatedAt = page.updated_at ?? page.created_at ?? '';
+        const prevEntry = prev[page.id];
+        if (!prevEntry) {
+          changed = true;
+          next[page.id] = {
+            status: 'loading',
+            updatedAt,
+            version: computeVersion(updatedAt),
+          };
+          continue;
+        }
+        if (prevEntry.updatedAt !== updatedAt) {
+          changed = true;
+          next[page.id] = {
+            status: 'loading',
+            updatedAt,
+            version: computeVersion(updatedAt),
+          };
+          continue;
+        }
+        next[page.id] = prevEntry;
+      }
+
+      for (const id of Object.keys(prev)) {
+        if (!seen.has(id)) {
+          changed = true;
+        }
+      }
+
+      if (!changed) {
+        return prev;
+      }
+      return next;
+    });
+  }, [laidOutPages]);
 
   React.useEffect(() => {
     setPagePreviewState((prev) => {
@@ -273,12 +327,17 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
   const getPagePreviewUrl = (page: LaidOutPage, variant: string = 'thumbnail') => {
     const params = new URLSearchParams();
     if (variant) params.set('variant', variant);
-    const updatedAt = page.updated_at ?? page.created_at;
-    if (updatedAt) {
-      const timestamp = Number.isNaN(Date.parse(updatedAt))
-        ? Date.now().toString()
-        : new Date(updatedAt).getTime().toString();
-      params.set('v', timestamp);
+    const entry = pagePreviewState[page.id];
+    if (entry?.version) {
+      params.set('v', entry.version);
+    } else {
+      const updatedAt = page.updated_at ?? page.created_at;
+      if (updatedAt) {
+        const parsed = Date.parse(updatedAt);
+        if (!Number.isNaN(parsed)) {
+          params.set('v', `${parsed}`);
+        }
+      }
     }
     const query = params.toString();
     const suffix = query ? `?${query}` : '';
@@ -772,14 +831,26 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
                         onLoad={() =>
                           setPagePreviewState((prev) => ({
                             ...prev,
-                            [page.id]: { status: 'ready', updatedAt: prev[page.id]?.updatedAt },
+                            [page.id]: prev[page.id]
+                              ? { ...prev[page.id]!, status: 'ready' }
+                              : {
+                                  status: 'ready',
+                                  version: `${Date.now()}`,
+                                  updatedAt: page.updated_at ?? page.created_at ?? '',
+                                },
                           }))
                         }
                         onError={(e) => {
                           (e.target as HTMLImageElement).style.visibility = 'hidden';
                           setPagePreviewState((prev) => ({
                             ...prev,
-                            [page.id]: { status: 'error', updatedAt: prev[page.id]?.updatedAt },
+                            [page.id]: prev[page.id]
+                              ? { ...prev[page.id]!, status: 'error' }
+                              : {
+                                  status: 'error',
+                                  version: `${Date.now()}`,
+                                  updatedAt: page.updated_at ?? page.created_at ?? '',
+                                },
                           }));
                         }}
                       />
