@@ -73,8 +73,16 @@ func InputsFromSettings(settings imagelayout.ViewportSettings, meta imagelayout.
 
 	widthIn := settings.PaperWidthIn
 	heightIn := settings.PaperHeightIn
-	if strings.ToLower(settings.Orientation) == "landscape" {
-		widthIn, heightIn = settings.PaperHeightIn, settings.PaperWidthIn
+
+	switch strings.ToLower(strings.TrimSpace(settings.Orientation)) {
+	case "landscape":
+		if widthIn < heightIn {
+			widthIn, heightIn = heightIn, widthIn
+		}
+	case "portrait":
+		if widthIn > heightIn {
+			widthIn, heightIn = heightIn, widthIn
+		}
 	}
 
 	canvasW := widthIn * settings.DPI

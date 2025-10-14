@@ -215,7 +215,11 @@ func (s *Server) handleImageLayoutTemplateRoutes(w http.ResponseWriter, r *http.
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"template": layoutTemplateToResponse(template)})
 	case http.MethodDelete:
-		if err := s.repos.ImageLayoutTemplates.Delete(templateID); err != nil {
+		if s.layout == nil {
+			respondError(w, http.StatusInternalServerError, "layout service is not initialized")
+			return
+		}
+		if err := s.layout.DeleteTemplate(templateID); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				http.NotFound(w, r)
 				return

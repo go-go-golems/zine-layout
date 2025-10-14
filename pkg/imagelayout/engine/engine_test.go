@@ -203,3 +203,22 @@ func TestFocusPointCentersSource(t *testing.T) {
 		t.Fatalf("expected focus info in trace")
 	}
 }
+
+func TestOrientationLandscapeKeepsWideDimensions(t *testing.T) {
+	settings := imagelayout.DefaultSettings()
+	settings.PaperWidthIn = 10
+	settings.PaperHeightIn = 8
+	settings.Orientation = "landscape"
+
+	meta := imagelayout.ImageMeta{Width: 4000, Height: 3000}
+	inputs, err := InputsFromSettings(settings, meta)
+	if err != nil {
+		t.Fatalf("InputsFromSettings: %v", err)
+	}
+	if !almostEqual(inputs.CanvasW, 10*settings.DPI) {
+		t.Fatalf("expected landscape canvas width 3000, got %f", inputs.CanvasW)
+	}
+	if !almostEqual(inputs.CanvasH, 8*settings.DPI) {
+		t.Fatalf("expected landscape canvas height 2400, got %f", inputs.CanvasH)
+	}
+}

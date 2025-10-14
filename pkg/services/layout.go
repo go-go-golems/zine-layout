@@ -194,6 +194,32 @@ func (s *LayoutService) ApplyTemplateToSequence(projectID, sequenceID, templateI
 	return results, nil
 }
 
+// DeleteTemplate removes a template and any laid-out images that depend on it.
+func (s *LayoutService) DeleteTemplate(templateID string) error {
+	if s == nil || s.repos == nil {
+		return fmt.Errorf("layout service not initialized")
+	}
+	templateID = strings.TrimSpace(templateID)
+	if templateID == "" {
+		return fmt.Errorf("templateID is required")
+	}
+
+	images, err := s.repos.LaidOutImages.ListByTemplate(templateID)
+	if err != nil {
+		return fmt.Errorf("list laid-out images for template %s: %w", templateID, err)
+	}
+	for _, image := range images {
+		if err := s.repos.LaidOutImages.Delete(image.ID); err != nil {
+			return fmt.Errorf("delete laid-out image %s: %w", image.ID, err)
+		}
+	}
+
+	if err := s.repos.ImageLayoutTemplates.Delete(templateID); err != nil {
+		return fmt.Errorf("delete image layout template %s: %w", templateID, err)
+	}
+	return nil
+}
+
 // RenderPreview renders a laid-out image into page space and returns the page render result.
 // The preview honours the computed viewport geometry, including crop and target placement.
 func (s *LayoutService) RenderPreview(imageID string) (*renderer.PageRenderResult, error) {

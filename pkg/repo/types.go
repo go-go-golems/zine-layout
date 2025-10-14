@@ -172,6 +172,7 @@ type LaidOutImageRepository interface {
 	Update(image *LaidOutImage) error
 	Get(id string) (*LaidOutImage, error)
 	ListByProject(projectID string) ([]*LaidOutImage, error)
+	ListByTemplate(templateID string) ([]*LaidOutImage, error)
 	ListByAsset(assetID string) ([]*LaidOutImage, error)
 	Delete(id string) error
 }

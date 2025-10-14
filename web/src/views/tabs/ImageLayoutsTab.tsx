@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import {
   useGetImageLayoutTemplatesQuery,
   useCreateImageLayoutTemplateMutation,
@@ -14,6 +14,7 @@ import {
   type ImageLayoutTemplate,
   type LaidOutImage,
   type ImageLayoutViewportSettings,
+  type ImageLayoutComputation,
   type Asset,
 } from '../../api';
 import { Button, Card, CardBody, CardHeader, Input } from '../../components/ui';
@@ -123,6 +124,15 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
   const [editPositionX, setEditPositionX] = useState(0);
   const [editPositionY, setEditPositionY] = useState(0);
 
+  const [previewComputation, setPreviewComputation] = useState<ImageLayoutComputation | null>(null);
+  const [previewStatus, setPreviewStatus] = useState<'idle' | 'computing' | 'error'>('idle');
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewImageVersion, setPreviewImageVersion] = useState<number>(0);
+  const [forcePreviewNonce, setForcePreviewNonce] = useState<number>(0);
+  const previewLastAppliedKeyRef = useRef<string | null>(null);
+  const previewRequestTokenRef = useRef<symbol | null>(null);
+  const previewImageTimerRef = useRef<number | null>(null);
+
   const templates = useMemo(() => templatesQuery.data ?? [], [templatesQuery.data]);
   const assets = useMemo(() => assetsQuery.data ?? [], [assetsQuery.data]);
   const laidOutImages = useMemo(() => laidOutImagesQuery.data ?? [], [laidOutImagesQuery.data]);
@@ -132,6 +142,231 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
     () => assets.find((a) => a.id === previewAssetId),
     [assets, previewAssetId]
   );
+
+  const isTemplateEditorActive = isCreating || Boolean(editingTemplate);
+
+  const buildSettingsFromForm = useCallback((): Record<string, unknown> => {
+    const settings: Record<string, unknown> = {
+      paper_width_in: paperWidth,
+      paper_height_in: paperHeight,
+      dpi,
+      orientation,
+      margin_top_in: uniformMargins ? marginAll : marginTop,
+      margin_right_in: uniformMargins ? marginAll : marginRight,
+      margin_bottom_in: uniformMargins ? marginAll : marginBottom,
+      margin_left_in: uniformMargins ? marginAll : marginLeft,
+      crop_to_fill: cropMode === 'fill',
+      crop_ratio: ASPECT_RATIOS[aspectRatio],
+      units: 'normalized',
+      anchor_preset: anchorPreset,
+      export: {
+        format: 'png',
+        quality: 90,
+        background: 'white',
+        filename_template: '{name}-{panel}.{ext}',
+        out_dir: './out',
+      },
+    };
+    return settings;
+  }, [
+    paperWidth,
+    paperHeight,
+    dpi,
+    orientation,
+    uniformMargins,
+    marginAll,
+    marginTop,
+    marginRight,
+    marginBottom,
+    marginLeft,
+    cropMode,
+    aspectRatio,
+    anchorPreset,
+  ]);
+
+  const previewTemplateId = useMemo(() => {
+    if (editingTemplate) return editingTemplate.id;
+    return templates.length > 0 ? templates[0]!.id : null;
+  }, [editingTemplate, templates]);
+
+  const getLaidOutImagePreviewUrl = useCallback(
+    (imageId: string, variant: 'thumbnail' | 'full' | 'combined' = 'thumbnail') => {
+      const params = new URLSearchParams();
+      if (variant) {
+        params.set('variant', variant);
+      }
+      const query = params.toString();
+      const suffix = query ? `?${query}` : '';
+      return `/api/laid-out-images/${encodeURIComponent(imageId)}/preview${suffix}`;
+    },
+    []
+  );
+
+  const previewOverrides = useMemo(() => {
+    const settings = buildSettingsFromForm();
+    return settings as Partial<ImageLayoutViewportSettings>;
+  }, [buildSettingsFromForm]);
+
+  const previewRequestKey = useMemo(() => {
+    if (!previewAssetId || !previewTemplateId) return '';
+    return JSON.stringify({
+      assetId: previewAssetId,
+      templateId: previewTemplateId,
+      overrides: previewOverrides,
+    });
+  }, [previewAssetId, previewTemplateId, previewOverrides]);
+
+  const previewResult = previewComputation?.result ?? null;
+  const formatRect = useCallback(
+    (rect?: { x: number; y: number; w: number; h: number } | null) => {
+      if (!rect) return '—';
+      const x = Math.round(rect.x ?? 0);
+      const y = Math.round(rect.y ?? 0);
+      const w = Math.round(rect.w ?? 0);
+      const h = Math.round(rect.h ?? 0);
+      return `${w} × ${h} px @ (${x}, ${y})`;
+    },
+    []
+  );
+
+  const previewImageUrl = previewLaidOutImageId
+    ? getLaidOutImagePreviewUrl(previewLaidOutImageId, 'full')
+    : '';
+  const previewImageSrc =
+    previewImageUrl && previewImageVersion
+      ? `${previewImageUrl}${previewImageUrl.includes('?') ? '&' : '?'}v=${previewImageVersion}`
+      : previewImageUrl;
+
+  useEffect(() => {
+    return () => {
+      if (previewImageTimerRef.current) {
+        window.clearTimeout(previewImageTimerRef.current);
+        previewImageTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    previewLastAppliedKeyRef.current = null;
+    setPreviewComputation(null);
+    setPreviewStatus('idle');
+    setPreviewError(null);
+    setPreviewImageVersion(0);
+    if (previewImageTimerRef.current) {
+      window.clearTimeout(previewImageTimerRef.current);
+      previewImageTimerRef.current = null;
+    }
+    setPreviewLaidOutImageId(null);
+  }, [previewAssetId, previewTemplateId]);
+
+  useEffect(() => {
+    if (!isTemplateEditorActive || !previewAssetId || !previewTemplateId) {
+      setPreviewComputation(null);
+      setPreviewStatus('idle');
+      setPreviewError(null);
+      previewLastAppliedKeyRef.current = null;
+    }
+  }, [isTemplateEditorActive, previewAssetId, previewTemplateId]);
+
+  const schedulePreviewImageRefresh = useCallback(() => {
+    if (previewImageTimerRef.current) {
+      window.clearTimeout(previewImageTimerRef.current);
+    }
+    previewImageTimerRef.current = window.setTimeout(() => {
+      setPreviewImageVersion(Date.now());
+      previewImageTimerRef.current = null;
+    }, 600);
+  }, []);
+
+  const ensurePreviewRecord = useCallback(
+    async (overrides: Partial<ImageLayoutViewportSettings>) => {
+      if (!previewAssetId) {
+        throw new Error('Select an asset to preview');
+      }
+      if (!previewTemplateId) {
+        throw new Error('A template is required to compute the preview');
+      }
+
+      if (previewLaidOutImageId) {
+        const updated = await updateLaidOutImage({
+          id: previewLaidOutImageId,
+          overrides,
+        }).unwrap();
+        setPreviewLaidOutImageId(updated.id);
+        return updated;
+      }
+
+      const created = await createLaidOutImage({
+        projectId,
+        assetId: previewAssetId,
+        templateId: previewTemplateId,
+        overrides,
+      }).unwrap();
+      setPreviewLaidOutImageId(created.id);
+      return created;
+    },
+    [
+      createLaidOutImage,
+      previewAssetId,
+      previewLaidOutImageId,
+      previewTemplateId,
+      projectId,
+      updateLaidOutImage,
+    ]
+  );
+
+  useEffect(() => {
+    if (!isTemplateEditorActive) return;
+    if (!previewAssetId || !previewTemplateId) return;
+    if (!previewRequestKey) return;
+
+    if (previewLastAppliedKeyRef.current === previewRequestKey) {
+      return;
+    }
+
+    let cancelled = false;
+    const requestToken = Symbol('preview');
+    previewRequestTokenRef.current = requestToken;
+
+    if (previewImageTimerRef.current) {
+      window.clearTimeout(previewImageTimerRef.current);
+      previewImageTimerRef.current = null;
+    }
+
+    const timeout = window.setTimeout(async () => {
+      if (cancelled) return;
+      try {
+        setPreviewStatus('computing');
+        setPreviewError(null);
+        const record = await ensurePreviewRecord(previewOverrides);
+        if (previewRequestTokenRef.current !== requestToken || cancelled) return;
+        previewLastAppliedKeyRef.current = previewRequestKey;
+        setPreviewComputation(record.result ?? null);
+        setPreviewStatus('idle');
+        schedulePreviewImageRefresh();
+      } catch (err) {
+        if (previewRequestTokenRef.current !== requestToken || cancelled) return;
+        const message =
+          err instanceof Error ? err.message : 'Failed to update preview';
+        setPreviewError(message);
+        setPreviewStatus('error');
+      }
+    }, 200);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timeout);
+    };
+  }, [
+    ensurePreviewRecord,
+    forcePreviewNonce,
+    isTemplateEditorActive,
+    previewAssetId,
+    previewOverrides,
+    previewRequestKey,
+    previewTemplateId,
+    schedulePreviewImageRefresh,
+  ]);
 
   const resetForm = () => {
     setTemplateName('');
@@ -196,31 +431,6 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
     }
   };
 
-  const buildSettingsFromForm = (): Record<string, unknown> => {
-    const settings: Record<string, unknown> = {
-      paper_width_in: paperWidth,
-      paper_height_in: paperHeight,
-      dpi,
-      orientation,
-      margin_top_in: uniformMargins ? marginAll : marginTop,
-      margin_right_in: uniformMargins ? marginAll : marginRight,
-      margin_bottom_in: uniformMargins ? marginAll : marginBottom,
-      margin_left_in: uniformMargins ? marginAll : marginLeft,
-      crop_to_fill: cropMode === 'fill',
-      crop_ratio: ASPECT_RATIOS[aspectRatio],
-      units: 'normalized',
-      anchor_preset: anchorPreset,
-      export: {
-        format: 'png',
-        quality: 90,
-        background: 'white',
-        filename_template: '{name}-{panel}.{ext}',
-        out_dir: './out',
-      },
-    };
-    return settings;
-  };
-
   const handleCreateTemplate = async (e: React.FormEvent) => {
     e.preventDefault();
     const settings = buildSettingsFromForm();
@@ -259,14 +469,29 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
   };
 
   const handleDeleteTemplate = async (template: ImageLayoutTemplate) => {
-    if (!window.confirm(`Delete template "${template.name}"?`)) return;
-    await deleteTemplate({
-      templateId: template.id,
-      scopeKey: template.project_id ?? 'global',
-    }).unwrap();
-    if (editingTemplate?.id === template.id) {
-      setEditingTemplate(null);
-      resetForm();
+    const dependentImages = laidOutImages.filter((image) => image.template_id === template.id);
+    const confirmMessage =
+      dependentImages.length > 0
+        ? `Template "${template.name}" is used by ${dependentImages.length} laid-out image(s). Deleting it will also remove those layouts. Continue?`
+        : `Delete template "${template.name}"?`;
+    if (!window.confirm(confirmMessage)) return;
+
+    try {
+      for (const image of dependentImages) {
+        await deleteLaidOutImage({ id: image.id, projectId }).unwrap();
+      }
+
+      await deleteTemplate({
+        templateId: template.id,
+        scopeKey: template.project_id ?? 'global',
+      }).unwrap();
+      if (editingTemplate?.id === template.id) {
+        setEditingTemplate(null);
+        resetForm();
+      }
+    } catch (err) {
+      console.error('Failed to delete template', err);
+      alert('Unable to delete template. Please try again.');
     }
   };
 
@@ -330,62 +555,18 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
     setEditingLaidOutId(null);
   };
 
-  // Helper to get preview URL for laid-out images
-  const getLaidOutImagePreviewUrl = (imageId: string, variant: 'thumbnail' | 'full' | 'combined' = 'thumbnail') => {
-    const params = new URLSearchParams();
-    if (variant) {
-      params.set('variant', variant);
-    }
-    const query = params.toString();
-    const suffix = query ? `?${query}` : '';
-    return `/api/laid-out-images/${encodeURIComponent(imageId)}/preview${suffix}`;
-  };
-
-  // Create/update preview laid-out image when asset is selected
-  const handleUpdatePreview = async () => {
-    if (!previewAssetId) {
-      setPreviewLaidOutImageId(null);
+  const requestPreviewRefresh = useCallback(() => {
+    if (!previewAssetId || !previewTemplateId) {
+      setPreviewError('Select an asset and template to preview');
+      setPreviewStatus('error');
       return;
     }
-
-    // Find if we already have a preview laid-out image for this asset
-    const existingPreview = laidOutImages.find(
-      (img) => img.asset_id === previewAssetId && img.id === previewLaidOutImageId
-    );
-
-    const settings = buildSettingsFromForm();
-
-    try {
-      if (existingPreview) {
-        // Update existing preview with new settings as overrides
-        await updateLaidOutImage({
-          id: existingPreview.id,
-          overrides: settings as Partial<ImageLayoutViewportSettings>,
-        }).unwrap();
-      } else {
-        // Create new preview laid-out image
-        // First, we need a template to work with
-        // If editing existing template, use that; otherwise use first available or create temp
-        let templateId = editingTemplate?.id;
-        
-        if (!templateId && templates.length > 0) {
-          templateId = templates[0]!.id;
-        }
-
-        if (templateId) {
-          const result = await createLaidOutImage({
-            projectId,
-            assetId: previewAssetId,
-            templateId: templateId,
-            overrides: settings as Partial<ImageLayoutViewportSettings>,
-          }).unwrap();
-          setPreviewLaidOutImageId(result.id);
-        }
-      }
-    } catch (err) {
-      console.error('Failed to create/update preview:', err);
-    }
-  };
+    // Force the effect to recompute even if the request key is unchanged.
+    previewLastAppliedKeyRef.current = null;
+    setPreviewStatus('computing');
+    setPreviewError(null);
+    setForcePreviewNonce((value) => value + 1);
+  }, [previewAssetId, previewTemplateId]);
 
   return (
     <div className="space-y-8">
@@ -787,64 +968,152 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
                         ))}
                       </select>
                       {previewAssetId && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          className="w-full mt-2"
-                          onClick={handleUpdatePreview}
-                        >
-                          🔄 Update Preview
-                        </Button>
+                        <div className="mt-2 space-y-2">
+                          <Button
+                            type="button"
+                            size="sm"
+                            className="w-full"
+                            onClick={requestPreviewRefresh}
+                          >
+                            🔄 Refresh Preview Now
+                          </Button>
+                          <p className="text-xs text-gray-500 text-center">
+                            Previews auto-update as you tweak settings. Use refresh to force a rerender if the image falls behind.
+                          </p>
+                        </div>
                       )}
                     </div>
 
                     {/* Preview Panel */}
                     <div className="border-2 border-gray-300 rounded-lg p-6 bg-gray-50 min-h-[500px] flex flex-col items-center justify-center">
-                      {previewAssetId && previewLaidOutImageId ? (
-                        <div className="w-full">
-                          <div className="bg-white border-2 border-gray-400 shadow-lg mb-4 flex items-center justify-center p-4">
-                            <img
-                              key={previewLaidOutImageId}
-                              src={getLaidOutImagePreviewUrl(previewLaidOutImageId, 'full')}
-                              alt="Backend-rendered preview"
-                              className="max-w-full max-h-96 object-contain"
-                              onError={(e) => {
-                                const target = e.target as HTMLImageElement;
-                                target.style.display = 'none';
-                                target.parentElement!.innerHTML = '<div class="text-gray-400 text-center p-8"><div class="text-4xl mb-2">⏳</div><div class="text-sm">Rendering preview...</div><div class="text-xs mt-2">This may take a moment</div></div>';
-                              }}
-                            />
+                      {previewAssetId && previewTemplateId ? (
+                        <div className="w-full space-y-4">
+                          <div className="flex items-center justify-between text-sm">
+                            <span className="text-gray-600">
+                              {previewAsset ? previewAsset.filename : 'Selected asset'}
+                            </span>
+                            <span
+                              className={
+                                previewStatus === 'error'
+                                  ? 'text-xs font-semibold text-red-600'
+                                  : previewStatus === 'computing'
+                                  ? 'text-xs font-semibold text-amber-600'
+                                  : 'text-xs font-semibold text-green-600'
+                              }
+                            >
+                              {previewStatus === 'computing'
+                                ? 'Computing…'
+                                : previewStatus === 'error'
+                                ? 'Preview failed'
+                                : 'Up to date'}
+                            </span>
                           </div>
-                          <div className="text-sm text-gray-600 space-y-2">
+                          {previewError && (
+                            <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-md p-3">
+                              {previewError}
+                            </div>
+                          )}
+                    <div className="bg-white border-2 border-gray-400 shadow-lg flex items-center justify-center p-4 min-h-[320px]">
+                      {previewLaidOutImageId ? (
+                        <img
+                          key={`${previewLaidOutImageId}-${previewImageVersion}`}
+                          src={previewImageSrc}
+                          alt="Backend-rendered preview"
+                          className="max-w-full max-h-96 object-contain border border-gray-300 shadow-sm rounded"
+                          onError={(e) => {
+                            const target = e.target as HTMLImageElement;
+                            target.style.display = 'none';
+                            target.parentElement!.innerHTML =
+                              '<div class="text-gray-400 text-center p-8"><div class="text-4xl mb-2">⏳</div><div class="text-sm">Rendering preview...</div><div class="text-xs mt-2">This may take a moment</div></div>';
+                                }}
+                              />
+                            ) : (
+                              <div className="text-gray-400 text-center space-y-1">
+                                <div className="text-4xl">⏳</div>
+                                <p className="text-xs">Preparing preview…</p>
+                              </div>
+                            )}
+                          </div>
+                          <div className="text-sm text-gray-600 space-y-1">
                             <div className="flex justify-between">
-                              <span>Paper:</span>
+                              <span>Paper</span>
                               <span className="font-medium">
                                 {paperWidth}" × {paperHeight}" @ {dpi} DPI
                               </span>
                             </div>
-                            <div className="flex justify-between">
-                              <span>Canvas:</span>
-                              <span className="font-medium">
-                                {Math.round((orientation === 'portrait' ? paperWidth : paperHeight) * dpi)} ×{' '}
-                                {Math.round((orientation === 'portrait' ? paperHeight : paperWidth) * dpi)} px
-                              </span>
-                            </div>
-                            <div className="flex justify-between">
-                              <span>Mode:</span>
-                              <span className="font-medium capitalize">{cropMode}</span>
-                            </div>
+                            {previewResult && (
+                              <>
+                                <div className="flex justify-between">
+                                  <span>Canvas</span>
+                                  <span className="font-medium">
+                                    {Math.round(previewResult.canvas_rect.w)} ×{' '}
+                                    {Math.round(previewResult.canvas_rect.h)} px
+                                  </span>
+                                </div>
+                                <div className="flex justify-between">
+                                  <span>Scale</span>
+                                  <span className="font-medium">
+                                    {previewResult.scale.toFixed(3)}×
+                                  </span>
+                                </div>
+                              </>
+                            )}
                           </div>
-                          <div className="mt-4 p-3 bg-green-50 border border-green-200 rounded text-xs text-green-800">
-                            <strong>✓ Backend-Rendered:</strong> This preview shows the exact
-                            output computed by the server using your template settings.
-                          </div>
+                          {previewResult ? (
+                            <div className="bg-white border border-gray-200 rounded-lg p-4 space-y-3">
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-gray-600">
+                                <div>
+                                  <p className="uppercase tracking-wide text-gray-400 font-semibold">
+                                    Mode
+                                  </p>
+                                  <p className="text-gray-900 font-medium">{previewResult.mode}</p>
+                                </div>
+                                <div>
+                                  <p className="uppercase tracking-wide text-gray-400 font-semibold">
+                                    Target
+                                  </p>
+                                  <p className="text-gray-900 font-medium">
+                                    {formatRect(previewResult.target_rect)}
+                                  </p>
+                                </div>
+                                <div>
+                                  <p className="uppercase tracking-wide text-gray-400 font-semibold">
+                                    Source Crop
+                                  </p>
+                                  <p className="text-gray-900 font-medium">
+                                    {formatRect(previewResult.source_rect)}
+                                  </p>
+                                </div>
+                                <div>
+                                  <p className="uppercase tracking-wide text-gray-400 font-semibold">
+                                    Canvas
+                                  </p>
+                                  <p className="text-gray-900 font-medium">
+                                    {formatRect(previewResult.canvas_rect)}
+                                  </p>
+                                </div>
+                              </div>
+                              <details className="text-xs">
+                                <summary className="cursor-pointer text-primary-600">
+                                  View raw payload
+                                </summary>
+                                <pre className="mt-2 text-[11px] leading-4 bg-gray-900 text-green-200 rounded-md p-3 overflow-x-auto">
+                                  {JSON.stringify(previewComputation, null, 2)}
+                                </pre>
+                              </details>
+                            </div>
+                          ) : (
+                            <p className="text-xs text-gray-500">
+                              Adjust template controls to generate a computation payload.
+                            </p>
+                          )}
                         </div>
                       ) : (
                         <div className="text-center text-gray-400">
                           <div className="text-6xl mb-4">📐</div>
                           <p className="text-sm mb-2">
                             {previewAssetId
-                              ? 'Click "Update Preview" to see the backend-rendered result'
+                              ? 'Pick a template to initialise the preview renderer'
                               : 'Select an asset above to preview this template'}
                           </p>
                           <div className="mt-4 text-xs text-gray-500 max-w-xs">
@@ -1036,13 +1305,13 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
                       <img
                         src={getLaidOutImagePreviewUrl(image.id)}
                         alt={asset?.filename ?? 'Laid out image'}
-                        className="w-full h-full object-cover"
+                        className="w-full h-full object-contain border border-gray-300"
                         onError={(e) => {
                           // Fallback to raw asset if preview not available
                           const target = e.target as HTMLImageElement;
                           if (asset) {
                             target.src = asset.url ?? `/projects/${projectId}/images/${asset.filename}`;
-                            target.className = 'max-w-full max-h-full object-contain';
+                            target.className = 'max-w-full max-h-full object-contain border border-gray-300';
                           } else {
                             target.style.display = 'none';
                             target.parentElement!.innerHTML = '<div class="text-gray-400 text-center"><div class="text-2xl mb-2">📐</div><div class="text-xs">Preview rendering...</div></div>';
@@ -1135,7 +1404,7 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
                             key={`${editingImage.id}-${editUserScale}-${editPositionX}-${editPositionY}`}
                             src={getLaidOutImagePreviewUrl(editingImage.id, 'full')}
                             alt="Preview with overrides"
-                            className="max-w-sm max-h-80 object-contain"
+                            className="max-w-sm max-h-80 object-contain border border-gray-300 shadow-sm rounded"
                             onError={(e) => {
                               const target = e.target as HTMLImageElement;
                               target.style.display = 'none';

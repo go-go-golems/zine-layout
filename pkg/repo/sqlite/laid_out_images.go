@@ -121,6 +121,37 @@ func (r *laidOutImageRepo) ListByProject(projectID string) ([]*repo.LaidOutImage
 	return images, nil
 }
 
+func (r *laidOutImageRepo) ListByTemplate(templateID string) ([]*repo.LaidOutImage, error) {
+	rows, err := r.db.Query(`SELECT id, project_id, asset_id, template_id, overrides_json, result_json, created_at, updated_at
+        FROM laid_out_images WHERE template_id = ?
+        ORDER BY updated_at DESC, id ASC`, templateID)
+	if err != nil {
+		return nil, fmt.Errorf("list laid-out images by template: %w", err)
+	}
+	defer rows.Close()
+
+	var images []*repo.LaidOutImage
+	for rows.Next() {
+		var (
+			image     repo.LaidOutImage
+			overrides sql.NullString
+			created   int64
+			updated   int64
+		)
+		if err := rows.Scan(&image.ID, &image.ProjectID, &image.AssetID, &image.TemplateID, &overrides, &image.ResultJSON, &created, &updated); err != nil {
+			return nil, fmt.Errorf("scan laid-out image: %w", err)
+		}
+		image.OverridesJSON = scanNullableString(overrides)
+		image.CreatedAt = fromUnix(created)
+		image.UpdatedAt = fromUnix(updated)
+		images = append(images, &image)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate laid-out images: %w", err)
+	}
+	return images, nil
+}
+
 func (r *laidOutImageRepo) ListByAsset(assetID string) ([]*repo.LaidOutImage, error) {
 	rows, err := r.db.Query(`SELECT id, project_id, asset_id, template_id, overrides_json, result_json, created_at, updated_at
         FROM laid_out_images WHERE asset_id = ?
