@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
 import { Button, Card, CardBody, CardHeader, Input } from '../../components/ui';
 import { SliderInput } from '../../components/SliderInput';
 import { AnchorGrid } from '../../components/AnchorGrid';
@@ -6,6 +6,7 @@ import {
   useGetPageTemplatesQuery,
   useGetLaidOutPagesQuery,
   useGetLaidOutImagesQuery,
+  useGetImageLayoutTemplatesQuery,
   useCreatePageTemplateMutation,
   useCreateGlobalPageTemplateMutation,
   useDeletePageTemplateMutation,
@@ -15,6 +16,7 @@ import {
   type PageTemplate,
   type LaidOutPage,
   type LaidOutImage,
+  type ImageLayoutTemplate,
 } from '../../api';
 
 interface PageLayoutsTabProps {
@@ -26,6 +28,7 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
   const pageTemplatesQuery = useGetPageTemplatesQuery({ projectId });
   const laidOutPagesQuery = useGetLaidOutPagesQuery({ projectId });
   const laidOutImagesQuery = useGetLaidOutImagesQuery({ projectId });
+  const imageLayoutTemplatesQuery = useGetImageLayoutTemplatesQuery({ projectId });
 
   const [createPageTemplate] = useCreatePageTemplateMutation();
   const [createGlobalPageTemplate] = useCreateGlobalPageTemplateMutation();
@@ -38,6 +41,136 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
   const pageTemplates = useMemo(() => pageTemplatesQuery.data ?? [], [pageTemplatesQuery.data]);
   const laidOutPages = useMemo(() => laidOutPagesQuery.data ?? [], [laidOutPagesQuery.data]);
   const laidOutImages = useMemo(() => laidOutImagesQuery.data ?? [], [laidOutImagesQuery.data]);
+  const imageLayoutTemplates = useMemo(
+    () => imageLayoutTemplatesQuery.data ?? [],
+    [imageLayoutTemplatesQuery.data]
+  );
+
+  const pageTemplateMap = useMemo(() => {
+    const map = new Map<string, PageTemplate>();
+    for (const tpl of pageTemplates) {
+      map.set(tpl.id, tpl);
+    }
+    return map;
+  }, [pageTemplates]);
+
+  const laidOutImageMap = useMemo(() => {
+    const map = new Map<string, LaidOutImage>();
+    for (const image of laidOutImages) {
+      map.set(image.id, image);
+    }
+    return map;
+  }, [laidOutImages]);
+
+  const imageLayoutTemplateMap = useMemo(() => {
+    const map = new Map<string, ImageLayoutTemplate>();
+    for (const tpl of imageLayoutTemplates) {
+      map.set(tpl.id, tpl);
+    }
+    return map;
+  }, [imageLayoutTemplates]);
+
+  const coerceNumber = (value: unknown): number | undefined => {
+    if (typeof value === 'number' && !Number.isNaN(value)) {
+      return value;
+    }
+    if (typeof value === 'string') {
+      const parsed = Number(value);
+      if (!Number.isNaN(parsed)) {
+        return parsed;
+      }
+    }
+    return undefined;
+  };
+
+  const readTemplateNumber = (
+    settings: Record<string, unknown> | undefined,
+    keys: string[],
+    fallback?: number
+  ): number | undefined => {
+    if (!settings) {
+      return fallback;
+    }
+    for (const key of keys) {
+      if (Object.prototype.hasOwnProperty.call(settings, key)) {
+        const value = coerceNumber(settings[key]);
+        if (value !== undefined) {
+          return value;
+        }
+      }
+    }
+    return fallback;
+  };
+
+  const computeViewportPx = (template?: PageTemplate) => {
+    if (!template) {
+      return undefined;
+    }
+    const settings = template.template as Record<string, unknown> | undefined;
+    const widthIn = readTemplateNumber(
+      settings,
+      ['pageWidthIn', 'page_width_in', 'PageWidthIn'],
+      pageWidth
+    );
+    const heightIn = readTemplateNumber(
+      settings,
+      ['pageHeightIn', 'page_height_in', 'PageHeightIn'],
+      pageHeight
+    );
+    const templateDpi = readTemplateNumber(settings, ['dpi', 'DPI'], dpi) ?? dpi;
+    const marginTopIn =
+      readTemplateNumber(settings, ['marginTopIn', 'margin_top_in', 'MarginTopIn'], 0) ?? 0;
+    const marginBottomIn =
+      readTemplateNumber(settings, ['marginBottomIn', 'margin_bottom_in', 'MarginBottomIn'], 0) ??
+      0;
+    const marginLeftIn =
+      readTemplateNumber(settings, ['marginLeftIn', 'margin_left_in', 'MarginLeftIn'], 0) ?? 0;
+    const marginRightIn =
+      readTemplateNumber(settings, ['marginRightIn', 'margin_right_in', 'MarginRightIn'], 0) ?? 0;
+
+    if (widthIn === undefined || heightIn === undefined || templateDpi === undefined) {
+      return undefined;
+    }
+
+    const contentWidthIn = Math.max(0, widthIn - (marginLeftIn + marginRightIn));
+    const contentHeightIn = Math.max(0, heightIn - (marginTopIn + marginBottomIn));
+    return {
+      widthPx: Math.round(contentWidthIn * templateDpi),
+      heightPx: Math.round(contentHeightIn * templateDpi),
+    };
+  };
+
+  const formatViewportSize = (template?: PageTemplate) => {
+    const viewport = computeViewportPx(template);
+    if (!viewport) {
+      return '—';
+    }
+    return `${viewport.widthPx} × ${viewport.heightPx} px`;
+  };
+
+  const formatRectSize = (rect?: { w?: number; h?: number } | null) => {
+    if (!rect || rect.w === undefined || rect.h === undefined) {
+      return '—';
+    }
+    return `${Math.round(rect.w)} × ${Math.round(rect.h)} px`;
+  };
+
+  const getLaidOutImagePreviewUrl = useCallback((image: LaidOutImage, variant = 'thumbnail') => {
+    const params = new URLSearchParams();
+    if (variant) {
+      params.set('variant', variant);
+    }
+    const updatedAt = image.updated_at ?? image.created_at;
+    if (updatedAt) {
+      const parsed = Date.parse(updatedAt);
+      if (!Number.isNaN(parsed)) {
+        params.set('v', `${parsed}`);
+      }
+    }
+    const query = params.toString();
+    const suffix = query ? `?${query}` : '';
+    return `/api/laid-out-images/${encodeURIComponent(image.id)}/preview${suffix}`;
+  }, []);
 
   // UI state
   const [isCreatingTemplate, setIsCreatingTemplate] = useState(false);
@@ -808,9 +941,22 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {laidOutPages.map((page) => {
-            const template = pageTemplates.find((t) => t.id === page.page_template_id);
-            const laidOutImage = laidOutImages.find((img) => img.id === page.laid_out_image_id);
-
+            const template = pageTemplateMap.get(page.page_template_id);
+            const laidOutImage = laidOutImageMap.get(page.laid_out_image_id);
+            const imageLayoutTemplate = laidOutImage
+              ? imageLayoutTemplateMap.get(laidOutImage.template_id)
+              : undefined;
+            const viewportLabel = formatViewportSize(template);
+            const layoutResult = laidOutImage?.result?.result ?? null;
+            const laidOutSize = formatRectSize(layoutResult?.target_rect);
+            const layoutScale =
+              typeof layoutResult?.scale === 'number' ? layoutResult.scale.toFixed(2) : null;
+            const layoutMode = layoutResult?.mode;
+            const imageLayoutName = imageLayoutTemplate?.name ?? 'Unknown layout';
+            const imageLayoutScope = imageLayoutTemplate?.scope
+              ? ` (${imageLayoutTemplate.scope})`
+              : '';
+            const imagePreviewUrl = laidOutImage ? getLaidOutImagePreviewUrl(laidOutImage) : null;
             return (
               <div key={page.id} onClick={() => setSelectedPageId(page.id)}>
                 <Card
@@ -875,16 +1021,73 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
                       })()}
                     </div>
 
-                    <div>
-                      <p className="text-sm font-semibold text-gray-900 truncate">
-                        Page {page.id.substring(0, 8)}...
-                      </p>
-                      <p className="text-xs text-gray-500 truncate">
-                        Template: {template?.name ?? 'Unknown'}
-                      </p>
-                      <p className="text-xs text-gray-400 truncate">
-                        Image: {laidOutImage?.id.substring(0, 8) ?? 'Unknown'}
-                      </p>
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <p className="text-sm font-semibold text-gray-900 truncate">
+                          Page {page.id.substring(0, 8)}…
+                        </p>
+                        {layoutMode ? (
+                          <span className="text-[10px] uppercase tracking-wide text-gray-500">
+                            {layoutMode}
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="grid gap-2 text-xs text-gray-600">
+                        <div>
+                          <p className="uppercase tracking-wide text-gray-400 font-semibold">
+                            Page Template
+                          </p>
+                          <p className="text-gray-900">
+                            {template?.name ?? 'Unknown template'}
+                            <span className="ml-2 text-gray-500">{viewportLabel}</span>
+                          </p>
+                        </div>
+                        <div>
+                          <p className="uppercase tracking-wide text-gray-400 font-semibold">
+                            Image Layout
+                          </p>
+                          <p className="text-gray-900">
+                            {imageLayoutName}
+                            <span className="text-gray-500">{imageLayoutScope}</span>
+                            {layoutScale ? (
+                              <span className="ml-2 text-gray-500">{layoutScale}×</span>
+                            ) : null}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="uppercase tracking-wide text-gray-400 font-semibold">
+                            Laid-Out Size
+                          </p>
+                          <p className="text-gray-900">{laidOutSize}</p>
+                        </div>
+                      </div>
+                      {laidOutImage ? (
+                        <div className="flex items-center space-x-3 rounded-lg border border-gray-200 bg-gray-50 p-2">
+                          {imagePreviewUrl ? (
+                            <img
+                              src={imagePreviewUrl}
+                              alt={`Laid-out image ${laidOutImage.id}`}
+                              className="w-14 h-14 object-contain rounded border border-gray-200 bg-white"
+                              onError={(event) => {
+                                (event.target as HTMLImageElement).style.display = 'none';
+                              }}
+                            />
+                          ) : null}
+                          <div className="text-[11px] text-gray-500 space-y-0.5">
+                            <div className="font-mono text-gray-700">
+                              {laidOutImage.id.substring(0, 8)}…
+                            </div>
+                            <div>
+                              Layout template:{' '}
+                              <span className="font-mono">
+                                {laidOutImage.template_id.substring(0, 8)}…
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <p className="text-xs text-gray-400">Laid-out image missing</p>
+                      )}
                     </div>
 
                     <div className="flex space-x-2">
