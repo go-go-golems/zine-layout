@@ -132,6 +132,15 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
   const previewLastAppliedKeyRef = useRef<string | null>(null);
   const previewRequestTokenRef = useRef<symbol | null>(null);
   const previewImageTimerRef = useRef<number | null>(null);
+  const laidOutPreviewStateRef = useRef<Record<
+    string,
+    { status: 'loading' | 'ready' | 'error'; updatedAt?: string; version: string }
+  >>({});
+  const [laidOutPreviewState, setLaidOutPreviewState] = useState<
+    Record<string, { status: 'loading' | 'ready' | 'error'; updatedAt?: string; version: string }>
+  >({});
+  const overrideAutoUpdateTimerRef = useRef<number | null>(null);
+  const overrideInitializedRef = useRef(false);
 
   const templates = useMemo(() => templatesQuery.data ?? [], [templatesQuery.data]);
   const assets = useMemo(() => assetsQuery.data ?? [], [assetsQuery.data]);
@@ -195,11 +204,15 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
       if (variant) {
         params.set('variant', variant);
       }
+      const entry = laidOutPreviewState[imageId];
+      if (entry?.version) {
+        params.set('v', entry.version);
+      }
       const query = params.toString();
       const suffix = query ? `?${query}` : '';
       return `/api/laid-out-images/${encodeURIComponent(imageId)}/preview${suffix}`;
     },
-    []
+    [laidOutPreviewState]
   );
 
   const previewOverrides = useMemo(() => {
@@ -242,6 +255,10 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
       if (previewImageTimerRef.current) {
         window.clearTimeout(previewImageTimerRef.current);
         previewImageTimerRef.current = null;
+      }
+      if (overrideAutoUpdateTimerRef.current) {
+        window.clearTimeout(overrideAutoUpdateTimerRef.current);
+        overrideAutoUpdateTimerRef.current = null;
       }
     };
   }, []);
@@ -367,6 +384,122 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
     previewTemplateId,
     schedulePreviewImageRefresh,
   ]);
+
+  useEffect(() => {
+    setLaidOutPreviewState((prev) => {
+      const next: Record<
+        string,
+        { status: 'loading' | 'ready' | 'error'; updatedAt?: string; version: string }
+      > = {};
+      let changed = false;
+      const computeVersion = (updatedAt?: string) => {
+        if (!updatedAt) return `${Date.now()}`;
+        const parsed = Date.parse(updatedAt);
+        return Number.isNaN(parsed) ? `${Date.now()}` : `${parsed}`;
+      };
+      const seen = new Set<string>();
+      for (const image of laidOutImages) {
+        seen.add(image.id);
+        const updatedAt = image.updated_at ?? image.created_at ?? '';
+        const prevEntry = prev[image.id];
+        if (!prevEntry) {
+          next[image.id] = {
+            status: 'loading',
+            updatedAt,
+            version: computeVersion(updatedAt),
+          };
+          changed = true;
+          continue;
+        }
+        if (prevEntry.updatedAt !== updatedAt) {
+          next[image.id] = {
+            status: 'loading',
+            updatedAt,
+            version: computeVersion(updatedAt),
+          };
+          changed = true;
+          continue;
+        }
+        next[image.id] = prevEntry;
+      }
+      for (const id of Object.keys(prev)) {
+        if (!seen.has(id)) {
+          changed = true;
+        }
+      }
+      if (!changed) {
+        return prev;
+      }
+    laidOutPreviewStateRef.current = next;
+    return next;
+  });
+}, [laidOutImages]);
+
+  useEffect(() => {
+    if (!editingLaidOutId) {
+      if (overrideAutoUpdateTimerRef.current) {
+        window.clearTimeout(overrideAutoUpdateTimerRef.current);
+        overrideAutoUpdateTimerRef.current = null;
+      }
+      overrideInitializedRef.current = false;
+      return;
+    }
+    if (!overrideInitializedRef.current) {
+      overrideInitializedRef.current = true;
+      return;
+    }
+    if (overrideAutoUpdateTimerRef.current) {
+      window.clearTimeout(overrideAutoUpdateTimerRef.current);
+    }
+    const overridesPayload: Partial<ImageLayoutViewportSettings> = {
+      user_scale: editUserScale,
+      position_x: editPositionX,
+      position_y: editPositionY,
+    };
+    overrideAutoUpdateTimerRef.current = window.setTimeout(async () => {
+      setLaidOutPreviewState((prev) => {
+        const next = {
+          ...prev,
+          [editingLaidOutId]: {
+            status: 'loading',
+            updatedAt: prev[editingLaidOutId]?.updatedAt,
+            version: `${Date.now()}`,
+          },
+        };
+        laidOutPreviewStateRef.current = next;
+        return next;
+      });
+      try {
+        await updateLaidOutImage({
+          id: editingLaidOutId,
+          overrides: overridesPayload,
+        }).unwrap();
+        setPreviewImageVersion(Date.now());
+      } catch (err) {
+        console.error('Failed to auto-update laid-out image preview', err);
+        setLaidOutPreviewState((prev) => {
+          const next = {
+            ...prev,
+            [editingLaidOutId]: prev[editingLaidOutId]
+              ? { ...prev[editingLaidOutId]!, status: 'error' }
+              : {
+                  status: 'error',
+                  version: `${Date.now()}`,
+                },
+          };
+          laidOutPreviewStateRef.current = next;
+          return next;
+        });
+      }
+    }, 400);
+
+    return () => {
+      if (overrideAutoUpdateTimerRef.current) {
+        window.clearTimeout(overrideAutoUpdateTimerRef.current);
+        overrideAutoUpdateTimerRef.current = null;
+      }
+    };
+  }, [editingLaidOutId, editUserScale, editPositionX, editPositionY, updateLaidOutImage]);
 
   const resetForm = () => {
     setTemplateName('');
@@ -540,18 +673,55 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
     setEditUserScale(overrides.user_scale ?? 1);
     setEditPositionX(overrides.position_x ?? 0);
     setEditPositionY(overrides.position_y ?? 0);
+    overrideInitializedRef.current = false;
+    if (overrideAutoUpdateTimerRef.current) {
+      window.clearTimeout(overrideAutoUpdateTimerRef.current);
+      overrideAutoUpdateTimerRef.current = null;
+    }
   };
 
   const handleSaveEdit = async () => {
     if (!editingLaidOutId) return;
-    await updateLaidOutImage({
-      id: editingLaidOutId,
-      overrides: {
-        user_scale: editUserScale,
-        position_x: editPositionX,
-        position_y: editPositionY,
-      },
-    }).unwrap();
+    const overridesPayload = {
+      user_scale: editUserScale,
+      position_x: editPositionX,
+      position_y: editPositionY,
+    } as Partial<ImageLayoutViewportSettings>;
+    setLaidOutPreviewState((prev) => {
+      const next = {
+        ...prev,
+        [editingLaidOutId]: {
+          status: 'loading',
+          updatedAt: prev[editingLaidOutId]?.updatedAt,
+          version: `${Date.now()}`,
+        },
+      };
+      laidOutPreviewStateRef.current = next;
+      return next;
+    });
+    try {
+      await updateLaidOutImage({
+        id: editingLaidOutId,
+        overrides: overridesPayload,
+      }).unwrap();
+      setPreviewImageVersion(Date.now());
+    } catch (err) {
+      console.error('Failed to save overrides', err);
+      setLaidOutPreviewState((prev) => {
+        const next = {
+          ...prev,
+          [editingLaidOutId]: prev[editingLaidOutId]
+            ? { ...prev[editingLaidOutId]!, status: 'error' }
+            : {
+                status: 'error',
+                version: `${Date.now()}`,
+              },
+        };
+        laidOutPreviewStateRef.current = next;
+        return next;
+      });
+      return;
+    }
     setEditingLaidOutId(null);
   };
 
@@ -1301,23 +1471,70 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
                 >
                   <CardBody className="space-y-3">
                     {/* Backend-Rendered Preview */}
-                    <div className="aspect-[4/3] bg-gray-100 rounded overflow-hidden flex items-center justify-center border border-gray-200">
+                    <div className="relative aspect-[4/3] bg-gray-100 rounded overflow-hidden flex items-center justify-center border border-gray-200">
                       <img
+                        key={`${image.id}-${laidOutPreviewState[image.id]?.version ?? ''}`}
                         src={getLaidOutImagePreviewUrl(image.id)}
                         alt={asset?.filename ?? 'Laid out image'}
                         className="w-full h-full object-contain border border-gray-300"
+                        onLoad={() =>
+                          setLaidOutPreviewState((prev) => {
+                            const next = {
+                              ...prev,
+                              [image.id]: prev[image.id]
+                                ? { ...prev[image.id]!, status: 'ready' }
+                                : {
+                                    status: 'ready',
+                                    version: `${Date.now()}`,
+                                  },
+                            };
+                            laidOutPreviewStateRef.current = next;
+                            return next;
+                          })
+                        }
                         onError={(e) => {
-                          // Fallback to raw asset if preview not available
                           const target = e.target as HTMLImageElement;
+                          target.style.visibility = 'hidden';
+                          setLaidOutPreviewState((prev) => {
+                            const next = {
+                              ...prev,
+                              [image.id]: prev[image.id]
+                                ? { ...prev[image.id]!, status: 'error' }
+                                : {
+                                    status: 'error',
+                                    version: `${Date.now()}`,
+                                  },
+                            };
+                            laidOutPreviewStateRef.current = next;
+                            return next;
+                          });
                           if (asset) {
                             target.src = asset.url ?? `/projects/${projectId}/images/${asset.filename}`;
-                            target.className = 'max-w-full max-h-full object-contain border border-gray-300';
-                          } else {
-                            target.style.display = 'none';
-                            target.parentElement!.innerHTML = '<div class="text-gray-400 text-center"><div class="text-2xl mb-2">📐</div><div class="text-xs">Preview rendering...</div></div>';
+                            target.style.visibility = 'visible';
+                            target.className =
+                              'max-w-full max-h-full object-contain border border-gray-300';
                           }
                         }}
                       />
+                      {(() => {
+                        const status = laidOutPreviewState[image.id]?.status ?? 'loading';
+                        if (status === 'ready') return null;
+                        return (
+                          <div className="absolute inset-0 flex items-center justify-center bg-gray-100 text-gray-500 text-xs">
+                            {status === 'loading' ? (
+                              <div className="text-center space-y-1">
+                                <div className="text-2xl">⏳</div>
+                                <div>Rendering preview…</div>
+                              </div>
+                            ) : (
+                              <div className="text-center space-y-1 text-gray-400">
+                                <div className="text-2xl">📐</div>
+                                <div>Preview not available</div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
 
                     <div>
@@ -1399,24 +1616,70 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
                   <div className="bg-gray-50 p-6 rounded-lg flex items-center justify-center min-h-[400px]">
                     {editingImage ? (
                       <div className="text-center w-full">
-                        <div className="bg-white border-2 border-gray-400 shadow-lg mb-4 inline-block max-w-full">
+                        <div className="relative bg-white border-2 border-gray-400 shadow-lg mb-4 inline-block max-w-full">
                           <img
-                            key={`${editingImage.id}-${editUserScale}-${editPositionX}-${editPositionY}`}
+                            key={`${editingImage.id}-${laidOutPreviewState[editingImage.id]?.version ?? previewImageVersion}`}
                             src={getLaidOutImagePreviewUrl(editingImage.id, 'full')}
                             alt="Preview with overrides"
                             className="max-w-sm max-h-80 object-contain border border-gray-300 shadow-sm rounded"
                             onError={(e) => {
                               const target = e.target as HTMLImageElement;
-                              target.style.display = 'none';
-                              target.parentElement!.innerHTML = '<div class="text-gray-400 text-center p-8"><div class="text-4xl mb-2">⏳</div><div class="text-sm">Rendering preview...</div><div class="text-xs mt-2">Save changes to see updated preview</div></div>';
+                              target.style.visibility = 'hidden';
+                              setLaidOutPreviewState((prev) => {
+                                const next = {
+                                  ...prev,
+                                  [editingImage.id]: prev[editingImage.id]
+                                    ? { ...prev[editingImage.id]!, status: 'error' }
+                                    : {
+                                        status: 'error',
+                                        version: `${Date.now()}`,
+                                      },
+                                };
+                                laidOutPreviewStateRef.current = next;
+                                return next;
+                              });
                             }}
+                            onLoad={() =>
+                              setLaidOutPreviewState((prev) => {
+                                const next = {
+                                  ...prev,
+                                  [editingImage.id]: prev[editingImage.id]
+                                    ? { ...prev[editingImage.id]!, status: 'ready' }
+                                    : {
+                                        status: 'ready',
+                                        version: `${Date.now()}`,
+                                      },
+                                };
+                                laidOutPreviewStateRef.current = next;
+                                return next;
+                              })
+                            }
                           />
+                          {(() => {
+                            const status = laidOutPreviewState[editingImage.id]?.status ?? 'loading';
+                            if (status === 'ready') return null;
+                            return (
+                              <div className="absolute inset-0 flex items-center justify-center bg-white bg-opacity-80 text-gray-500 text-sm rounded">
+                                {status === 'loading' ? (
+                                  <div className="text-center space-y-1">
+                                    <div className="text-3xl">⏳</div>
+                                    <div>Rendering preview…</div>
+                                  </div>
+                                ) : (
+                                  <div className="text-center space-y-1 text-gray-400">
+                                    <div className="text-3xl">📐</div>
+                                    <div>Preview not available</div>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </div>
                         <p className="text-xs text-gray-500">
                           Backend-rendered preview • Scale: {editUserScale.toFixed(2)}×
                         </p>
                         <p className="text-xs text-gray-400 mt-1">
-                          Save changes to see updated preview
+                          Adjust sliders to auto-refresh this preview
                         </p>
                       </div>
                     ) : (
