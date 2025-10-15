@@ -9,6 +9,7 @@ import {
   useGetImageLayoutTemplatesQuery,
   useCreatePageTemplateMutation,
   useCreateGlobalPageTemplateMutation,
+  useUpdatePageTemplateMutation,
   useDeletePageTemplateMutation,
   useCreateLaidOutPageMutation,
   useUpdateLaidOutPageMutation,
@@ -32,6 +33,7 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
 
   const [createPageTemplate] = useCreatePageTemplateMutation();
   const [createGlobalPageTemplate] = useCreateGlobalPageTemplateMutation();
+  const [updatePageTemplate] = useUpdatePageTemplateMutation();
   const [deletePageTemplate] = useDeletePageTemplateMutation();
   const [createLaidOutPage] = useCreateLaidOutPageMutation();
   const [updateLaidOutPage] = useUpdateLaidOutPageMutation();
@@ -174,6 +176,7 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
 
   // UI state
   const [isCreatingTemplate, setIsCreatingTemplate] = useState(false);
+  const [editingTemplate, setEditingTemplate] = useState<PageTemplate | null>(null);
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>('');
   const [selectedPageId, setSelectedPageId] = useState<string | null>(null);
   const [selectedLaidOutImageId, setSelectedLaidOutImageId] = useState<string>('');
@@ -327,6 +330,49 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
     setImageHeight(6);
   };
 
+  const loadTemplateIntoForm = (template: PageTemplate) => {
+    setEditingTemplate(template);
+    setTemplateName(template.name);
+    setTemplateDescription(template.description ?? '');
+    setIsGlobalTemplate(template.scope === 'global');
+
+    const settings = template.template as Record<string, any>;
+    setPageWidth(settings?.pageWidthIn ?? settings?.page_width_in ?? settings?.PageWidthIn ?? 8.5);
+    setPageHeight(settings?.pageHeightIn ?? settings?.page_height_in ?? settings?.PageHeightIn ?? 11);
+    setDpi(settings?.dpi ?? settings?.DPI ?? 300);
+    setMarginTop(settings?.marginTopIn ?? settings?.margin_top_in ?? settings?.MarginTopIn ?? 0.5);
+    setMarginRight(settings?.marginRightIn ?? settings?.margin_right_in ?? settings?.MarginRightIn ?? 0.5);
+    setMarginBottom(settings?.marginBottomIn ?? settings?.margin_bottom_in ?? settings?.MarginBottomIn ?? 0.5);
+    setMarginLeft(settings?.marginLeftIn ?? settings?.margin_left_in ?? settings?.MarginLeftIn ?? 0.5);
+    setPositioningMode(settings?.positioningMode ?? 'fill');
+    setAnchorPreset(settings?.anchorPreset ?? 'center');
+    setIsSpread(settings?.isSpread ?? false);
+    setGutterWidth(settings?.gutterWidthIn ?? 0.25);
+    setGutterOverlap(settings?.gutterOverlapIn ?? 0);
+    setBorderEnabled(settings?.borderEnabled ?? false);
+    setBorderColor(settings?.borderColor ?? '#000000');
+    setBorderType(settings?.borderType ?? 'plain');
+    
+    if (settings?.positioningMode === 'absolute') {
+      setImageX(settings?.imageXIn ?? 0);
+      setImageY(settings?.imageYIn ?? 0);
+      setImageWidth(settings?.imageWidthIn ?? 4);
+      setImageHeight(settings?.imageHeightIn ?? 6);
+    }
+
+    // Check if margins are uniform
+    const marginTopVal = settings?.marginTopIn ?? settings?.margin_top_in ?? settings?.MarginTopIn ?? 0.5;
+    const marginRightVal = settings?.marginRightIn ?? settings?.margin_right_in ?? settings?.MarginRightIn ?? 0.5;
+    const marginBottomVal = settings?.marginBottomIn ?? settings?.margin_bottom_in ?? settings?.MarginBottomIn ?? 0.5;
+    const marginLeftVal = settings?.marginLeftIn ?? settings?.margin_left_in ?? settings?.MarginLeftIn ?? 0.5;
+    const allEqual =
+      marginTopVal === marginRightVal &&
+      marginTopVal === marginBottomVal &&
+      marginTopVal === marginLeftVal;
+    setUniformMargins(allEqual);
+    if (allEqual) setMarginAll(marginTopVal);
+  };
+
   const buildTemplatePayload = () => {
     const margins = {
       top: uniformMargins ? marginAll : marginTop,
@@ -387,6 +433,26 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
     }
   };
 
+  const handleUpdateTemplate = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!editingTemplate) return;
+
+    const templatePayload = buildTemplatePayload();
+    try {
+      await updatePageTemplate({
+        templateId: editingTemplate.id,
+        name: templateName || undefined,
+        description: templateDescription || undefined,
+        template: templatePayload,
+      }).unwrap();
+      setEditingTemplate(null);
+      resetTemplateForm();
+    } catch (err) {
+      console.error('Failed to update page template', err);
+      alert('Failed to update page template. Check the fields and try again.');
+    }
+  };
+
   const handleDeleteTemplate = async (template: PageTemplate) => {
     const dependentPages = laidOutPages.filter((page) => page.page_template_id === template.id);
     const confirmMessage =
@@ -405,6 +471,10 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
       }).unwrap();
       if (selectedTemplateId === template.id) {
         setSelectedTemplateId('');
+      }
+      if (editingTemplate?.id === template.id) {
+        setEditingTemplate(null);
+        resetTemplateForm();
       }
     } catch (err) {
       console.error('Failed to delete page template', err);
@@ -499,21 +569,22 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
             </p>
           </div>
           <Button
-            variant={isCreatingTemplate ? 'secondary' : 'primary'}
+            variant={isCreatingTemplate || editingTemplate ? 'secondary' : 'primary'}
             onClick={() => {
-              if (isCreatingTemplate) {
+              if (isCreatingTemplate || editingTemplate) {
                 setIsCreatingTemplate(false);
+                setEditingTemplate(null);
                 resetTemplateForm();
               } else {
                 setIsCreatingTemplate(true);
               }
             }}
           >
-            {isCreatingTemplate ? 'Cancel' : '+ Create Template'}
+            {isCreatingTemplate || editingTemplate ? 'Cancel' : '+ Create Template'}
           </Button>
         </div>
 
-        {!isCreatingTemplate && (
+        {!isCreatingTemplate && !editingTemplate && (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {pageTemplates.map((template) => (
               <Card
@@ -553,6 +624,16 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
                     </Button>
                     <Button
                       size="sm"
+                      variant="secondary"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        loadTemplateIntoForm(template);
+                      }}
+                    >
+                      Edit
+                    </Button>
+                    <Button
+                      size="sm"
                       variant="danger"
                       onClick={(event) => {
                         event.stopPropagation();
@@ -573,13 +654,15 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
           </div>
         )}
 
-        {isCreatingTemplate && (
+        {(isCreatingTemplate || editingTemplate) && (
           <Card>
             <CardHeader>
-              <h4 className="text-lg font-semibold text-gray-900">Create Page Template</h4>
+              <h4 className="text-lg font-semibold text-gray-900">
+                {editingTemplate ? 'Edit Page Template' : 'Create Page Template'}
+              </h4>
             </CardHeader>
             <CardBody>
-              <form onSubmit={handleCreateTemplate} className="grid lg:grid-cols-2 gap-8">
+              <form onSubmit={editingTemplate ? handleUpdateTemplate : handleCreateTemplate} className="grid lg:grid-cols-2 gap-8">
                 <div className="space-y-6">
                   <div className="space-y-4">
                     <Input
@@ -600,10 +683,16 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
                         type="checkbox"
                         checked={isGlobalTemplate}
                         onChange={(e) => setIsGlobalTemplate(e.target.checked)}
-                        className="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+                        disabled={!!editingTemplate}
+                        className="rounded border-gray-300 text-primary-600 focus:ring-primary-500 disabled:opacity-50 disabled:cursor-not-allowed"
                       />
                       <span>Make this a global template</span>
                     </label>
+                    {editingTemplate && (
+                      <p className="text-xs text-gray-500 mt-1">
+                        Scope cannot be changed when editing an existing template
+                      </p>
+                    )}
                   </div>
 
                   <hr className="border-gray-200" />
@@ -858,11 +947,14 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
                       onClick={() => {
                         resetTemplateForm();
                         setIsCreatingTemplate(false);
+                        setEditingTemplate(null);
                       }}
                     >
                       Cancel
                     </Button>
-                    <Button type="submit">Create Template</Button>
+                    <Button type="submit">
+                      {editingTemplate ? 'Save Changes' : 'Create Template'}
+                    </Button>
                   </div>
                 </div>
               </form>
@@ -877,7 +969,7 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
           <h3 className="text-lg font-semibold text-gray-900">Create New Page</h3>
         </CardHeader>
         <CardBody>
-          <form onSubmit={handleCreatePage} className="grid md:grid-cols-3 gap-4">
+          <form onSubmit={handleCreatePage} className="space-y-6">
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">
                 Page Template
@@ -898,38 +990,80 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                Laid-Out Image
+              <label className="block text-sm font-medium text-gray-700 mb-3">
+                Select Laid-Out Image
               </label>
-              <select
-                value={selectedLaidOutImageId}
-                onChange={(e) => setSelectedLaidOutImageId(e.target.value)}
-                className="w-full border border-gray-300 rounded-md px-3 py-2 focus:border-primary-500 focus:ring-1 focus:ring-primary-500"
-                required
-              >
-                <option value="">Select laid-out image...</option>
-                {laidOutImages.map((img) => (
-                  <option key={img.id} value={img.id}>
-                    {img.id.substring(0, 8)}... (Asset: {img.asset_id.substring(0, 8)}...)
-                  </option>
-                ))}
-              </select>
+              {laidOutImages.length === 0 ? (
+                <div className="p-4 bg-yellow-50 border border-yellow-200 rounded-lg">
+                  <p className="text-sm text-yellow-800">
+                    <strong>Note:</strong> You need to create laid-out images first (in the Image Layouts tab) before you can create pages.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 max-h-96 overflow-y-auto border border-gray-200 rounded-lg p-3 bg-gray-50">
+                  {laidOutImages.map((img) => {
+                    const imageLayoutTemplate = imageLayoutTemplateMap.get(img.template_id);
+                    const layoutResult = img.result?.result ?? null;
+                    const layoutScale =
+                      typeof layoutResult?.scale === 'number' ? layoutResult.scale.toFixed(2) : null;
+                    const imagePreviewUrl = getLaidOutImagePreviewUrl(img);
+                    const isSelected = selectedLaidOutImageId === img.id;
+
+                    return (
+                      <div
+                        key={img.id}
+                        onClick={() => setSelectedLaidOutImageId(img.id)}
+                        className={`relative cursor-pointer border-2 rounded-lg p-2 transition-all ${
+                          isSelected
+                            ? 'border-primary-500 bg-primary-50 shadow-md'
+                            : 'border-gray-300 bg-white hover:border-primary-300'
+                        }`}
+                      >
+                        <div className="relative aspect-[4/3] bg-gray-100 rounded overflow-hidden flex items-center justify-center border border-gray-200 mb-2">
+                          {imagePreviewUrl ? (
+                            <img
+                              src={imagePreviewUrl}
+                              alt={`Laid-out image ${img.id}`}
+                              className="w-full h-full object-contain"
+                              onError={(event) => {
+                                (event.target as HTMLImageElement).style.display = 'none';
+                              }}
+                            />
+                          ) : (
+                            <div className="text-gray-400 text-xs">No preview</div>
+                          )}
+                        </div>
+                        <div className="space-y-1">
+                          <p className="text-xs font-medium text-gray-900 truncate">
+                            {img.id.substring(0, 8)}...
+                          </p>
+                          <p className="text-[10px] text-gray-500 truncate">
+                            {imageLayoutTemplate?.name ?? 'Unknown'}
+                          </p>
+                          {layoutScale && (
+                            <p className="text-[10px] text-gray-400">
+                              {layoutScale}×
+                            </p>
+                          )}
+                        </div>
+                        {isSelected && (
+                          <div className="absolute top-1 right-1 bg-primary-600 text-white rounded-full w-5 h-5 flex items-center justify-center text-xs font-bold">
+                            ✓
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
-            <div className="flex items-end">
-              <Button type="submit" className="w-full">
+            <div className="flex justify-end">
+              <Button type="submit" disabled={!selectedTemplateId || !selectedLaidOutImageId}>
                 Create Page
               </Button>
             </div>
           </form>
-
-          {laidOutImages.length === 0 && (
-            <div className="mt-4 p-4 bg-yellow-50 border border-yellow-200 rounded-lg">
-              <p className="text-sm text-yellow-800">
-                <strong>Note:</strong> You need to create laid-out images first (in the Image Layouts tab) before you can create pages.
-              </p>
-            </div>
-          )}
         </CardBody>
       </Card>
 

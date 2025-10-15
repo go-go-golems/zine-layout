@@ -1334,23 +1334,62 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
                 setCreateAssetId('');
                 // Keep createTemplateId selected for convenience
               }}
-              className="grid md:grid-cols-3 gap-4"
+              className="space-y-6"
             >
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">Asset</label>
-                <select
-                  value={createAssetId}
-                  onChange={(e) => setCreateAssetId(e.target.value)}
-                  className="w-full border border-gray-300 rounded-md px-3 py-2 focus:border-primary-500 focus:ring-1 focus:ring-primary-500"
-                  required
-                >
-                  <option value="">Select asset...</option>
-                  {assets.map((asset) => (
-                    <option key={asset.id} value={asset.id}>
-                      {asset.filename}
-                    </option>
-                  ))}
-                </select>
+                <label className="block text-sm font-medium text-gray-700 mb-3">
+                  Select Asset
+                </label>
+                {assets.length === 0 ? (
+                  <div className="p-4 bg-yellow-50 border border-yellow-200 rounded-lg">
+                    <p className="text-sm text-yellow-800">
+                      <strong>Note:</strong> You need to upload assets first before you can create laid-out images.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 max-h-96 overflow-y-auto border border-gray-200 rounded-lg p-3 bg-gray-50">
+                    {assets.map((asset) => {
+                      const isSelected = createAssetId === asset.id;
+                      const assetUrl = asset.url ?? `/projects/${projectId}/images/${asset.filename}`;
+
+                      return (
+                        <div
+                          key={asset.id}
+                          onClick={() => setCreateAssetId(asset.id)}
+                          className={`relative cursor-pointer border-2 rounded-lg p-2 transition-all ${
+                            isSelected
+                              ? 'border-primary-500 bg-primary-50 shadow-md'
+                              : 'border-gray-300 bg-white hover:border-primary-300'
+                          }`}
+                        >
+                          <div className="relative aspect-[4/3] bg-gray-100 rounded overflow-hidden flex items-center justify-center border border-gray-200 mb-2">
+                            <img
+                              src={assetUrl}
+                              alt={asset.filename}
+                              className="w-full h-full object-contain"
+                              onError={(event) => {
+                                (event.target as HTMLImageElement).style.display = 'none';
+                              }}
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <p className="text-xs font-medium text-gray-900 truncate" title={asset.filename}>
+                              {asset.filename}
+                            </p>
+                            <p className="text-[10px] text-gray-500">
+                              {asset.width} × {asset.height}
+                            </p>
+                          </div>
+                          {isSelected && (
+                            <div className="absolute top-1 right-1 bg-primary-600 text-white rounded-full w-5 h-5 flex items-center justify-center text-xs font-bold">
+                              ✓
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               <div>
@@ -1370,9 +1409,9 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
                 </select>
               </div>
 
-              <div className="flex items-end">
-                <Button type="submit" className="w-full">
-                  Create
+              <div className="flex justify-end">
+                <Button type="submit" disabled={!createAssetId || !createTemplateId}>
+                  Create Laid-Out Image
                 </Button>
               </div>
             </form>
