@@ -24,6 +24,14 @@ interface PageLayoutsTabProps {
   projectId: string;
 }
 
+type PagePreviewEntry = {
+  status: 'loading' | 'ready' | 'error';
+  updatedAt?: string;
+  version: string;
+};
+
+type PagePreviewState = Record<string, PagePreviewEntry>;
+
 export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => {
   // Fetch data
   const pageTemplatesQuery = useGetPageTemplatesQuery({ projectId });
@@ -180,9 +188,7 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>('');
   const [selectedPageId, setSelectedPageId] = useState<string | null>(null);
   const [selectedLaidOutImageId, setSelectedLaidOutImageId] = useState<string>('');
-  const [pagePreviewState, setPagePreviewState] = useState<
-    Record<string, { status: 'loading' | 'ready' | 'error'; updatedAt?: string; version: string }>
-  >({});
+  const [pagePreviewState, setPagePreviewState] = useState<PagePreviewState>({});
   // Template form state
   const [templateName, setTemplateName] = useState('');
   const [templateDescription, setTemplateDescription] = useState('');
@@ -282,16 +288,18 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
 
   React.useEffect(() => {
     setPagePreviewState((prev) => {
-      const next: Record<string, { status: 'loading' | 'ready' | 'error'; updatedAt?: string }> = {
-        ...prev,
-      };
+      const next: PagePreviewState = { ...prev };
       const seen = new Set<string>();
       for (const page of laidOutPages) {
         seen.add(page.id);
         const updatedAt = page.updated_at ?? page.created_at ?? '';
         const prevEntry = prev[page.id];
         if (!prevEntry || prevEntry.updatedAt !== updatedAt) {
-          next[page.id] = { status: 'loading', updatedAt };
+          next[page.id] = {
+            status: 'loading',
+            updatedAt,
+            version: prevEntry?.version ?? `${Date.now()}`,
+          };
         }
       }
       for (const id of Object.keys(next)) {
@@ -587,15 +595,18 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
         {!isCreatingTemplate && !editingTemplate && (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {pageTemplates.map((template) => (
-              <Card
+              <div
                 key={template.id}
-                className={`border-2 cursor-pointer transition-all ${
-                  selectedTemplateId === template.id
-                    ? 'border-primary-500 shadow-md'
-                    : 'border-gray-200 hover:border-primary-300'
-                }`}
+                className="cursor-pointer"
                 onClick={() => setSelectedTemplateId(template.id)}
               >
+                <Card
+                  className={`border-2 transition-all ${
+                    selectedTemplateId === template.id
+                      ? 'border-primary-500 shadow-md'
+                      : 'border-gray-200 hover:border-primary-300'
+                  }`}
+                >
                 <CardBody className="space-y-3">
                   <div className="flex items-start justify-between">
                     <div>
@@ -644,7 +655,8 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
                     </Button>
                   </div>
                 </CardBody>
-              </Card>
+                </Card>
+              </div>
             ))}
             {pageTemplates.length === 0 && (
               <div className="col-span-full text-center py-12 text-gray-500">

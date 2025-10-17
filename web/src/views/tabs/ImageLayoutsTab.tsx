@@ -45,6 +45,14 @@ const ASPECT_RATIOS = {
   '9:16 (Story)': 9 / 16,
 };
 
+type LaidOutPreviewEntry = {
+  status: 'loading' | 'ready' | 'error';
+  updatedAt?: string;
+  version: string;
+};
+
+type LaidOutPreviewStateMap = Record<string, LaidOutPreviewEntry>;
+
 const defaultSettings = (): Partial<ImageLayoutViewportSettings> => ({
   paper_width_in: 8,
   paper_height_in: 10,
@@ -132,13 +140,8 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
   const previewLastAppliedKeyRef = useRef<string | null>(null);
   const previewRequestTokenRef = useRef<symbol | null>(null);
   const previewImageTimerRef = useRef<number | null>(null);
-  const laidOutPreviewStateRef = useRef<Record<
-    string,
-    { status: 'loading' | 'ready' | 'error'; updatedAt?: string; version: string }
-  >>({});
-  const [laidOutPreviewState, setLaidOutPreviewState] = useState<
-    Record<string, { status: 'loading' | 'ready' | 'error'; updatedAt?: string; version: string }>
-  >({});
+  const laidOutPreviewStateRef = useRef<LaidOutPreviewStateMap>({});
+  const [laidOutPreviewState, setLaidOutPreviewState] = useState<LaidOutPreviewStateMap>({});
   const overrideAutoUpdateTimerRef = useRef<number | null>(null);
   const overrideInitializedRef = useRef(false);
 
@@ -387,10 +390,7 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
 
   useEffect(() => {
     setLaidOutPreviewState((prev) => {
-      const next: Record<
-        string,
-        { status: 'loading' | 'ready' | 'error'; updatedAt?: string; version: string }
-      > = {};
+      const next: LaidOutPreviewStateMap = {};
       let changed = false;
       const computeVersion = (updatedAt?: string) => {
         if (!updatedAt) return `${Date.now()}`;
@@ -430,10 +430,10 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
       if (!changed) {
         return prev;
       }
-    laidOutPreviewStateRef.current = next;
-    return next;
-  });
-}, [laidOutImages]);
+      laidOutPreviewStateRef.current = next;
+      return next;
+    });
+  }, [laidOutImages]);
 
   useEffect(() => {
     if (!editingLaidOutId) {
@@ -458,6 +458,9 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
     };
     overrideAutoUpdateTimerRef.current = window.setTimeout(async () => {
       setLaidOutPreviewState((prev) => {
+        if (!editingLaidOutId) {
+          return prev;
+        }
         const next = {
           ...prev,
           [editingLaidOutId]: {
@@ -465,7 +468,7 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
             updatedAt: prev[editingLaidOutId]?.updatedAt,
             version: `${Date.now()}`,
           },
-        };
+        } satisfies LaidOutPreviewStateMap;
         laidOutPreviewStateRef.current = next;
         return next;
       });
@@ -478,6 +481,9 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
       } catch (err) {
         console.error('Failed to auto-update laid-out image preview', err);
         setLaidOutPreviewState((prev) => {
+          if (!editingLaidOutId) {
+            return prev;
+          }
           const next = {
             ...prev,
             [editingLaidOutId]: prev[editingLaidOutId]
@@ -486,7 +492,7 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
                   status: 'error',
                   version: `${Date.now()}`,
                 },
-          };
+          } satisfies LaidOutPreviewStateMap;
           laidOutPreviewStateRef.current = next;
           return next;
         });
@@ -688,6 +694,9 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
       position_y: editPositionY,
     } as Partial<ImageLayoutViewportSettings>;
     setLaidOutPreviewState((prev) => {
+      if (!editingLaidOutId) {
+        return prev;
+      }
       const next = {
         ...prev,
         [editingLaidOutId]: {
@@ -695,7 +704,7 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
           updatedAt: prev[editingLaidOutId]?.updatedAt,
           version: `${Date.now()}`,
         },
-      };
+      } satisfies LaidOutPreviewStateMap;
       laidOutPreviewStateRef.current = next;
       return next;
     });
@@ -708,6 +717,9 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
     } catch (err) {
       console.error('Failed to save overrides', err);
       setLaidOutPreviewState((prev) => {
+        if (!editingLaidOutId) {
+          return prev;
+        }
         const next = {
           ...prev,
           [editingLaidOutId]: prev[editingLaidOutId]
@@ -716,7 +728,7 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
                 status: 'error',
                 version: `${Date.now()}`,
               },
-        };
+        } satisfies LaidOutPreviewStateMap;
         laidOutPreviewStateRef.current = next;
         return next;
       });
@@ -1526,7 +1538,7 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
                                     status: 'ready',
                                     version: `${Date.now()}`,
                                   },
-                            };
+                            } satisfies LaidOutPreviewStateMap;
                             laidOutPreviewStateRef.current = next;
                             return next;
                           })
@@ -1543,7 +1555,7 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
                                     status: 'error',
                                     version: `${Date.now()}`,
                                   },
-                            };
+                            } satisfies LaidOutPreviewStateMap;
                             laidOutPreviewStateRef.current = next;
                             return next;
                           });
@@ -1673,7 +1685,7 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
                                         status: 'error',
                                         version: `${Date.now()}`,
                                       },
-                                };
+                                } satisfies LaidOutPreviewStateMap;
                                 laidOutPreviewStateRef.current = next;
                                 return next;
                               });
@@ -1688,7 +1700,7 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
                                         status: 'ready',
                                         version: `${Date.now()}`,
                                       },
-                                };
+                                } satisfies LaidOutPreviewStateMap;
                                 laidOutPreviewStateRef.current = next;
                                 return next;
                               })

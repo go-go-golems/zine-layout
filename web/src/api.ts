@@ -140,6 +140,18 @@ export interface LaidOutImage {
   updated_at: string;
 }
 
+export interface PresetInfo {
+  id: string;
+  name: string;
+  filename: string;
+}
+
+export interface PageRenderMetadata {
+  width?: number;
+  height?: number;
+  variants?: Record<string, string>;
+}
+
 export interface LayoutSequence {
   id: string;
   project_id: string;
@@ -175,7 +187,7 @@ export interface LaidOutPage {
   project_id: string;
   page_template_id: string;
   laid_out_image_id: string;
-  result?: Record<string, unknown>;
+  result?: PageRenderMetadata | null;
   created_at: string;
   updated_at: string;
 }
@@ -194,6 +206,19 @@ export interface ZinePage {
   laid_out_page_id: string;
 }
 
+export interface ZinePreviewSheet {
+  index: number;
+  width: number;
+  height: number;
+  image: string;
+}
+
+export interface ZinePreviewResponse {
+  sheets: ZinePreviewSheet[];
+  generated_at?: string;
+  preset?: string;
+}
+
 const baseQuery = fetchBaseQuery({ baseUrl: '/api' });
 
 const asFileArray = (files: FileList | File[]) => Array.from(files as FileList);
@@ -203,6 +228,7 @@ export const api = createApi({
   baseQuery,
   tagTypes: [
     'Project',
+    'Preset',
     'Asset',
     'ImageSequence',
     'ImageSequenceItems',
@@ -216,6 +242,19 @@ export const api = createApi({
     'ZinePages',
   ],
   endpoints: (builder) => ({
+    getPresets: builder.query<PresetInfo[], void>({
+      query: () => '/presets',
+      transformResponse: (response: { presets: PresetInfo[] }) =>
+        response.presets ?? [],
+      providesTags: [{ type: 'Preset', id: 'LIST' }],
+    }),
+    getPresetYaml: builder.query<string, { presetId: string }>({
+      query: ({ presetId }) => ({
+        url: `/presets/${encodeURIComponent(presetId)}`,
+        responseHandler: 'text',
+      }),
+      transformResponse: (response: string) => response,
+    }),
     getProjects: builder.query<Project[], void>({
       query: () => '/projects',
       transformResponse: (response: { projects: Project[] }) => response.projects ?? [],
@@ -980,6 +1019,20 @@ export const api = createApi({
             ]
           : [],
     }),
+    getZinePreview: builder.query<
+      ZinePreviewResponse,
+      { zineId: string; presetId?: string }
+    >({
+      query: ({ zineId, presetId }) => {
+        const params = new URLSearchParams();
+        if (presetId) {
+          params.set('preset', presetId);
+        }
+        const suffix = params.toString() ? `?${params.toString()}` : '';
+        return `/zines/${encodeURIComponent(zineId)}/preview${suffix}`;
+      },
+      transformResponse: (response: ZinePreviewResponse) => response,
+    }),
     deleteZine: builder.mutation<void, { zineId: string; projectId: string }>({
       query: ({ zineId }) => ({
         url: `/zines/${encodeURIComponent(zineId)}`,
@@ -1017,6 +1070,8 @@ export const api = createApi({
 });
 
 export const {
+  useGetPresetsQuery,
+  useGetPresetYamlQuery,
   useGetProjectsQuery,
   useCreateProjectMutation,
   useUpdateProjectMutation,
@@ -1069,6 +1124,8 @@ export const {
   useCreateZineMutation,
   useGetZineQuery,
   useUpdateZineMutation,
+  useGetZinePreviewQuery,
+  useLazyGetZinePreviewQuery,
   useDeleteZineMutation,
   useGetZinePagesQuery,
   useSetZinePagesMutation,
