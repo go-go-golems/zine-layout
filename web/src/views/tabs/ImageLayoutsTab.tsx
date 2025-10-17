@@ -19,6 +19,7 @@ import {
 } from '../../api';
 import { Button, Card, CardBody, CardHeader, Input } from '../../components/ui';
 import { SliderInput } from '../../components/SliderInput';
+import { ImageLayoutViewportPreview } from '../../components/ImageLayoutViewportPreview';
 import { AnchorGrid } from '../../components/AnchorGrid';
 
 interface ImageLayoutsTabProps {
@@ -154,6 +155,13 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
     () => assets.find((a) => a.id === previewAssetId),
     [assets, previewAssetId]
   );
+
+  const previewAssetForViewport = useMemo(() => {
+    if (!previewAsset) return null;
+    const fallbackUrl = `/projects/${encodeURIComponent(projectId)}/images/${previewAsset.filename}`;
+    const url = previewAsset.url && previewAsset.url.trim() !== '' ? previewAsset.url : fallbackUrl;
+    return { ...previewAsset, url };
+  }, [previewAsset, projectId]);
 
   const isTemplateEditorActive = isCreating || Boolean(editingTemplate);
 
@@ -1195,26 +1203,52 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
                               {previewError}
                             </div>
                           )}
-                    <div className="bg-white border-2 border-gray-400 shadow-lg flex items-center justify-center p-4 min-h-[320px]">
-                      {previewLaidOutImageId ? (
-                        <img
-                          key={`${previewLaidOutImageId}-${previewImageVersion}`}
-                          src={previewImageSrc}
-                          alt="Backend-rendered preview"
-                          className="max-w-full max-h-96 object-contain border border-gray-300 shadow-sm rounded"
-                          onError={(e) => {
-                            const target = e.target as HTMLImageElement;
-                            target.style.display = 'none';
-                            target.parentElement!.innerHTML =
-                              '<div class="text-gray-400 text-center p-8"><div class="text-4xl mb-2">⏳</div><div class="text-sm">Rendering preview...</div><div class="text-xs mt-2">This may take a moment</div></div>';
-                                }}
-                              />
-                            ) : (
-                              <div className="text-gray-400 text-center space-y-1">
-                                <div className="text-4xl">⏳</div>
-                                <p className="text-xs">Preparing preview…</p>
+                          <div className="grid gap-4 md:grid-cols-2">
+                            <div className="space-y-2">
+                              <div className="text-xs font-semibold uppercase tracking-wide text-gray-500 text-center md:text-left">
+                                Client Preview (HTML)
                               </div>
-                            )}
+                              <ImageLayoutViewportPreview
+                                asset={previewAssetForViewport ?? null}
+                                computation={previewComputation}
+                                isComputing={previewStatus === 'computing'}
+                              />
+                            </div>
+                            <div className="space-y-2">
+                              <div className="text-xs font-semibold uppercase tracking-wide text-gray-500 text-center md:text-left">
+                                Server Preview (PNG)
+                              </div>
+                              <div className="bg-white border-2 border-gray-400 shadow-lg flex items-center justify-center p-4 min-h-[320px]">
+                                {previewLaidOutImageId ? (
+                                  <img
+                                    key={`${previewLaidOutImageId}-${previewImageVersion}`}
+                                    src={previewImageSrc}
+                                    alt="Backend-rendered preview"
+                                    className="max-w-full max-h-96 object-contain border border-gray-300 shadow-sm rounded"
+                                    onLoad={(event) => {
+                                      const target = event.target as HTMLImageElement;
+                                      target.style.display = 'block';
+                                    }}
+                                    onError={(e) => {
+                                      const target = e.target as HTMLImageElement;
+                                      target.style.display = 'none';
+                                      target.parentElement!.innerHTML =
+                                        '<div class="text-gray-400 text-center p-8"><div class="text-4xl mb-2">⏳</div><div class="text-sm">Rendering preview...</div><div class="text-xs mt-2">This may take a moment</div></div>';
+                                    }}
+                                  />
+                                ) : (
+                                  <div className="text-gray-400 text-center space-y-1">
+                                    <div className="text-4xl">⏳</div>
+                                    <p className="text-xs">Preparing preview…</p>
+                                  </div>
+                                )}
+                              </div>
+                              {previewLaidOutImageId && (
+                                <p className="text-[11px] text-gray-500 text-center md:text-left">
+                                  PNG refreshes when the Go renderer completes.
+                                </p>
+                              )}
+                            </div>
                           </div>
                           <div className="text-sm text-gray-600 space-y-1">
                             <div className="flex justify-between">

@@ -9,6 +9,8 @@ import (
 	"image/png"
 	"net/http"
 	"strings"
+
+	"github.com/rs/zerolog/log"
 )
 
 // Project laid-out images -----------------------------------------------------
@@ -232,6 +234,13 @@ func (s *Server) handleLaidOutImagePreview(w http.ResponseWriter, r *http.Reques
 		variant = "thumbnail"
 	}
 
+	log.Debug().
+		Str("component", "http").
+		Str("route", "laid_out_image_preview").
+		Str("image_id", imageID).
+		Str("variant", variant).
+		Msg("serving laid-out image preview")
+
 	var img image.Image
 	switch variant {
 	case "full":
@@ -246,6 +255,12 @@ func (s *Server) handleLaidOutImagePreview(w http.ResponseWriter, r *http.Reques
 	}
 
 	if img == nil {
+		log.Debug().
+			Str("component", "http").
+			Str("route", "laid_out_image_preview").
+			Str("image_id", imageID).
+			Str("variant", variant).
+			Msg("preview variant unavailable")
 		respondError(w, http.StatusNotFound, fmt.Sprintf("preview variant %q not available", variant))
 		return
 	}

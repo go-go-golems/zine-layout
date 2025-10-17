@@ -17,6 +17,8 @@ import (
 	"github.com/go-go-golems/zine-layout/pkg/pagelayout"
 	"github.com/go-go-golems/zine-layout/pkg/pagelayout/renderer"
 	"github.com/go-go-golems/zine-layout/pkg/repo"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 )
 
 // LayoutService orchestrates template application and laid-out image persistence.
@@ -79,6 +81,20 @@ func (s *LayoutService) CreateLaidOutImage(projectID, assetID, templateID string
 	}
 
 	result, trace := engine.ComputeViewport(inputs)
+	log.Debug().
+		Str("component", "layout_service").
+		Str("action", "create_laid_out_image").
+		Str("project_id", projectID).
+		Str("asset_id", assetID).
+		Str("template_id", templateID).
+		Dict("asset_meta", zerolog.Dict().
+			Int("width", asset.Width).
+			Int("height", asset.Height)).
+		Interface("settings", settings).
+		Interface("inputs", inputs).
+		Interface("result", result).
+		Msg("imagelayout computation (create)")
+
 	payload := LayoutComputation{
 		Settings: settings,
 		Result:   result,
@@ -143,6 +159,20 @@ func (s *LayoutService) RecomputeLaidOutImage(record *repo.LaidOutImage) error {
 	}
 
 	result, trace := engine.ComputeViewport(inputs)
+	log.Debug().
+		Str("component", "layout_service").
+		Str("action", "recompute_laid_out_image").
+		Str("project_id", record.ProjectID).
+		Str("asset_id", record.AssetID).
+		Str("template_id", record.TemplateID).
+		Dict("asset_meta", zerolog.Dict().
+			Int("width", asset.Width).
+			Int("height", asset.Height)).
+		Interface("settings", settings).
+		Interface("inputs", inputs).
+		Interface("result", result).
+		Msg("imagelayout computation (recompute)")
+
 	payload := LayoutComputation{
 		Settings: settings,
 		Result:   result,
@@ -301,6 +331,19 @@ func (s *LayoutService) RenderPreview(imageID string) (*renderer.PageRenderResul
 		LayoutResult:   &computation.Result,
 		ThumbnailMaxPx: 512,
 	}
+	log.Debug().
+		Str("component", "layout_service").
+		Str("action", "render_preview").
+		Str("image_id", imageID).
+		Str("asset_id", asset.ID).
+		Dict("page", zerolog.Dict().
+			Float64("width_in", pageWidthIn).
+			Float64("height_in", pageHeightIn).
+			Float64("dpi", computation.Settings.DPI)).
+		Interface("canvas_rect", computation.Result.CanvasRect).
+		Interface("target_rect", computation.Result.TargetRect).
+		Interface("source_rect", computation.Result.SourceRect).
+		Msg("render preview geometry")
 
 	result, err := renderer.RenderPage(ctx)
 	if err != nil {
