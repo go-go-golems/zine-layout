@@ -211,11 +211,6 @@ func (s *ImpositionService) PreviewZine(zineID, presetID string) ([]*SheetResult
 		}
 	}
 
-	inputs, err := zinelayout.GenerateTestImages(len(pages), width, height)
-	if err != nil {
-		return nil, fmt.Errorf("generate test images: %w", err)
-	}
-
 	presetPath := filepath.Join(s.dataRoot, "presets", filepath.Base(presetID)+".yaml")
 	data, err := os.ReadFile(presetPath)
 	if err != nil {
@@ -224,6 +219,29 @@ func (s *ImpositionService) PreviewZine(zineID, presetID string) ([]*SheetResult
 	var layout zinelayout.ZineLayout
 	if err := yaml.Unmarshal(data, &layout); err != nil {
 		return nil, fmt.Errorf("decode preset yaml: %w", err)
+	}
+
+	requiredInputs := len(pages)
+	for _, op := range layout.OutputPages {
+		if op == nil {
+			continue
+		}
+		for _, entry := range op.Layout {
+			if entry == nil {
+				continue
+			}
+			if entry.InputIndex > requiredInputs {
+				requiredInputs = entry.InputIndex
+			}
+		}
+	}
+	if requiredInputs <= 0 {
+		requiredInputs = len(pages)
+	}
+
+	inputs, err := zinelayout.GenerateTestImages(requiredInputs, width, height)
+	if err != nil {
+		return nil, fmt.Errorf("generate test images: %w", err)
 	}
 
 	var results []*SheetResult

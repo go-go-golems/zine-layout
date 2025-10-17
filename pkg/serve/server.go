@@ -167,6 +167,9 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/page-templates", s.handlePageTemplates)
 	mux.HandleFunc("/api/page-templates/", s.handlePageTemplateRoutes)
 
+	mux.HandleFunc("/api/presets", s.handlePresets)
+	mux.HandleFunc("/api/presets/", s.handlePresetRoutes)
+
 	mux.HandleFunc("/api/laid-out-pages", func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	})
