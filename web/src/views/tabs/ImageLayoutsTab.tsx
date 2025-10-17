@@ -132,12 +132,15 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
   const [editUserScale, setEditUserScale] = useState(1);
   const [editPositionX, setEditPositionX] = useState(0);
   const [editPositionY, setEditPositionY] = useState(0);
+  const [editingComputedPreview, setEditingComputedPreview] = useState<ImageLayoutComputation | null>(null);
+  const [editingClientComputing, setEditingClientComputing] = useState(false);
 
   const [previewComputation, setPreviewComputation] = useState<ImageLayoutComputation | null>(null);
   const [previewStatus, setPreviewStatus] = useState<'idle' | 'computing' | 'error'>('idle');
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [previewImageVersion, setPreviewImageVersion] = useState<number>(0);
   const [forcePreviewNonce, setForcePreviewNonce] = useState<number>(0);
+  const [previewRenderMode, setPreviewRenderMode] = useState<'client' | 'server'>('client');
   const previewLastAppliedKeyRef = useRef<string | null>(null);
   const previewRequestTokenRef = useRef<symbol | null>(null);
   const previewImageTimerRef = useRef<number | null>(null);
@@ -151,17 +154,54 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
   const laidOutImages = useMemo(() => laidOutImagesQuery.data ?? [], [laidOutImagesQuery.data]);
   const sequences = useMemo(() => sequencesQuery.data ?? [], [sequencesQuery.data]);
 
+  const resolveAssetWithUrl = useCallback(
+    (asset?: Asset | null) => {
+      if (!asset) return null;
+      const fallbackUrl = `/projects/${encodeURIComponent(projectId)}/images/${asset.filename}`;
+      const url = asset.url && asset.url.trim() !== '' ? asset.url : fallbackUrl;
+      return { ...asset, url };
+    },
+    [projectId]
+  );
+
   const previewAsset = useMemo(
     () => assets.find((a) => a.id === previewAssetId),
     [assets, previewAssetId]
   );
 
   const previewAssetForViewport = useMemo(() => {
-    if (!previewAsset) return null;
-    const fallbackUrl = `/projects/${encodeURIComponent(projectId)}/images/${previewAsset.filename}`;
-    const url = previewAsset.url && previewAsset.url.trim() !== '' ? previewAsset.url : fallbackUrl;
-    return { ...previewAsset, url };
-  }, [previewAsset, projectId]);
+    return resolveAssetWithUrl(previewAsset);
+  }, [previewAsset, resolveAssetWithUrl]);
+
+  const PreviewModeToggle: React.FC<{ size?: 'sm' | 'md' }> = ({ size = 'md' }) => {
+    const padding =
+      size === 'sm'
+        ? 'px-2 py-1 text-[11px]'
+        : 'px-3 py-1.5 text-xs';
+    const baseButtonClasses = 'font-medium focus:outline-none transition-colors';
+    const activeClasses = 'bg-primary-600 text-white';
+    const inactiveClasses = 'bg-white text-gray-600 hover:bg-gray-100';
+    return (
+      <div className="inline-flex rounded-md border border-gray-300 bg-white shadow-sm" role="group" aria-label="Preview mode toggle">
+        <button
+          type="button"
+          className={`${padding} ${baseButtonClasses} ${previewRenderMode === 'client' ? activeClasses : inactiveClasses}`}
+          onClick={() => setPreviewRenderMode('client')}
+          aria-pressed={previewRenderMode === 'client'}
+        >
+          Client (HTML)
+        </button>
+        <button
+          type="button"
+          className={`${padding} ${baseButtonClasses} border-l border-gray-200 ${previewRenderMode === 'server' ? activeClasses : inactiveClasses}`}
+          onClick={() => setPreviewRenderMode('server')}
+          aria-pressed={previewRenderMode === 'server'}
+        >
+          Server (PNG)
+        </button>
+      </div>
+    );
+  };
 
   const isTemplateEditorActive = isCreating || Boolean(editingTemplate);
 
@@ -450,6 +490,8 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
         overrideAutoUpdateTimerRef.current = null;
       }
       overrideInitializedRef.current = false;
+      setEditingComputedPreview(null);
+      setEditingClientComputing(false);
       return;
     }
     if (!overrideInitializedRef.current) {
@@ -465,6 +507,7 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
       position_y: editPositionY,
     };
     overrideAutoUpdateTimerRef.current = window.setTimeout(async () => {
+      setEditingClientComputing(true);
       setLaidOutPreviewState((prev) => {
         if (!editingLaidOutId) {
           return prev;
@@ -481,11 +524,15 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
         return next;
       });
       try {
-        await updateLaidOutImage({
+        const updated = await updateLaidOutImage({
           id: editingLaidOutId,
           overrides: overridesPayload,
         }).unwrap();
         setPreviewImageVersion(Date.now());
+        if (updated?.id === editingLaidOutId) {
+          setEditingComputedPreview(updated.result ?? null);
+        }
+        setEditingClientComputing(false);
       } catch (err) {
         console.error('Failed to auto-update laid-out image preview', err);
         setLaidOutPreviewState((prev) => {
@@ -504,6 +551,7 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
           laidOutPreviewStateRef.current = next;
           return next;
         });
+        setEditingClientComputing(false);
       }
     }, 400);
 
@@ -514,6 +562,13 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
       }
     };
   }, [editingLaidOutId, editUserScale, editPositionX, editPositionY, updateLaidOutImage]);
+
+  useEffect(() => {
+    if (!editingLaidOutId) return;
+    const editingImage = laidOutImages.find((img) => img.id === editingLaidOutId);
+    setEditingComputedPreview(editingImage?.result ?? null);
+    setEditingClientComputing(false);
+  }, [editingLaidOutId, laidOutImages]);
 
   const resetForm = () => {
     setTemplateName('');
@@ -687,6 +742,8 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
     setEditUserScale(overrides.user_scale ?? 1);
     setEditPositionX(overrides.position_x ?? 0);
     setEditPositionY(overrides.position_y ?? 0);
+    setEditingComputedPreview(image.result ?? null);
+    setEditingClientComputing(false);
     overrideInitializedRef.current = false;
     if (overrideAutoUpdateTimerRef.current) {
       window.clearTimeout(overrideAutoUpdateTimerRef.current);
@@ -1178,78 +1235,74 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
                     <div className="border-2 border-gray-300 rounded-lg p-6 bg-gray-50 min-h-[500px] flex flex-col items-center justify-center">
                       {previewAssetId && previewTemplateId ? (
                         <div className="w-full space-y-4">
-                          <div className="flex items-center justify-between text-sm">
-                            <span className="text-gray-600">
-                              {previewAsset ? previewAsset.filename : 'Selected asset'}
-                            </span>
-                            <span
-                              className={
-                                previewStatus === 'error'
-                                  ? 'text-xs font-semibold text-red-600'
-                                  : previewStatus === 'computing'
-                                  ? 'text-xs font-semibold text-amber-600'
-                                  : 'text-xs font-semibold text-green-600'
-                              }
-                            >
-                              {previewStatus === 'computing'
-                                ? 'Computing…'
-                                : previewStatus === 'error'
-                                ? 'Preview failed'
-                                : 'Up to date'}
-                            </span>
+                          <div className="flex flex-col gap-3 text-sm sm:flex-row sm:items-center sm:justify-between">
+                            <div className="flex items-center justify-between gap-3">
+                              <span className="text-gray-600">
+                                {previewAsset ? previewAsset.filename : 'Selected asset'}
+                              </span>
+                              <span
+                                className={
+                                  previewStatus === 'error'
+                                    ? 'text-xs font-semibold text-red-600'
+                                    : previewStatus === 'computing'
+                                    ? 'text-xs font-semibold text-amber-600'
+                                    : 'text-xs font-semibold text-green-600'
+                                }
+                              >
+                                {previewStatus === 'computing'
+                                  ? 'Computing…'
+                                  : previewStatus === 'error'
+                                  ? 'Preview failed'
+                                  : 'Up to date'}
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-end gap-2 text-xs">
+                              <span className="uppercase tracking-wide text-gray-400">Preview Mode</span>
+                              <PreviewModeToggle size="sm" />
+                            </div>
                           </div>
                           {previewError && (
                             <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-md p-3">
                               {previewError}
                             </div>
                           )}
-                          <div className="grid gap-4 md:grid-cols-2">
-                            <div className="space-y-2">
-                              <div className="text-xs font-semibold uppercase tracking-wide text-gray-500 text-center md:text-left">
-                                Client Preview (HTML)
-                              </div>
+                          <div className="bg-white border-2 border-gray-400 shadow-lg flex items-center justify-center p-4 min-h-[320px]">
+                            {previewRenderMode === 'client' ? (
                               <ImageLayoutViewportPreview
                                 asset={previewAssetForViewport ?? null}
                                 computation={previewComputation}
                                 isComputing={previewStatus === 'computing'}
+                                minHeightPx={320}
                               />
-                            </div>
-                            <div className="space-y-2">
-                              <div className="text-xs font-semibold uppercase tracking-wide text-gray-500 text-center md:text-left">
-                                Server Preview (PNG)
+                            ) : previewLaidOutImageId ? (
+                              <img
+                                key={`${previewLaidOutImageId}-${previewImageVersion}`}
+                                src={previewImageSrc}
+                                alt="Backend-rendered preview"
+                                className="max-w-full max-h-96 object-contain border border-gray-300 shadow-sm rounded"
+                                onLoad={(event) => {
+                                  const target = event.target as HTMLImageElement;
+                                  target.style.display = 'block';
+                                }}
+                                onError={(e) => {
+                                  const target = e.target as HTMLImageElement;
+                                  target.style.display = 'none';
+                                  target.parentElement!.innerHTML =
+                                    '<div class="text-gray-400 text-center p-8"><div class="text-4xl mb-2">⏳</div><div class="text-sm">Rendering preview...</div><div class="text-xs mt-2">This may take a moment</div></div>';
+                                }}
+                              />
+                            ) : (
+                              <div className="text-gray-400 text-center space-y-1">
+                                <div className="text-4xl">⏳</div>
+                                <p className="text-xs">Preparing preview…</p>
                               </div>
-                              <div className="bg-white border-2 border-gray-400 shadow-lg flex items-center justify-center p-4 min-h-[320px]">
-                                {previewLaidOutImageId ? (
-                                  <img
-                                    key={`${previewLaidOutImageId}-${previewImageVersion}`}
-                                    src={previewImageSrc}
-                                    alt="Backend-rendered preview"
-                                    className="max-w-full max-h-96 object-contain border border-gray-300 shadow-sm rounded"
-                                    onLoad={(event) => {
-                                      const target = event.target as HTMLImageElement;
-                                      target.style.display = 'block';
-                                    }}
-                                    onError={(e) => {
-                                      const target = e.target as HTMLImageElement;
-                                      target.style.display = 'none';
-                                      target.parentElement!.innerHTML =
-                                        '<div class="text-gray-400 text-center p-8"><div class="text-4xl mb-2">⏳</div><div class="text-sm">Rendering preview...</div><div class="text-xs mt-2">This may take a moment</div></div>';
-                                    }}
-                                  />
-                                ) : (
-                                  <div className="text-gray-400 text-center space-y-1">
-                                    <div className="text-4xl">⏳</div>
-                                    <p className="text-xs">Preparing preview…</p>
-                                  </div>
-                                )}
-                              </div>
-                              {previewLaidOutImageId && (
-                                <p className="text-[11px] text-gray-500 text-center md:text-left">
-                                  PNG refreshes when the Go renderer completes.
-                                </p>
-                              )}
-                            </div>
+                            )}
                           </div>
+                          <p className="text-[11px] text-gray-500 text-center md:text-left">
+                            {previewRenderMode === 'client'
+                              ? 'Rendered instantly in-browser using the layout geometry.'
+                              : 'PNG refreshes when the Go renderer completes.'}
+                          </p>
                           <div className="text-sm text-gray-600 space-y-1">
                             <div className="flex justify-between">
                               <span>Paper</span>
@@ -1356,6 +1409,10 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
             <p className="text-sm text-gray-500 mt-1">
               Apply templates to assets to create production-ready layouts
             </p>
+          </div>
+          <div className="flex items-center gap-3">
+            <span className="text-xs uppercase tracking-wide text-gray-400">Preview Mode</span>
+            <PreviewModeToggle size="sm" />
           </div>
         </div>
 
@@ -1544,7 +1601,9 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {laidOutImages.map((image) => {
             const asset = assets.find((a) => a.id === image.asset_id);
+            const assetWithUrl = resolveAssetWithUrl(asset);
             const template = templates.find((t) => t.id === image.template_id);
+            const computation = image.result ?? null;
             return (
               <div key={image.id} onClick={() => setSelectedLaidOutId(image.id)}>
                 <Card
@@ -1555,71 +1614,92 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
                   }`}
                 >
                   <CardBody className="space-y-3">
-                    {/* Backend-Rendered Preview */}
+                    {/* Preview */}
                     <div className="relative aspect-[4/3] bg-gray-100 rounded overflow-hidden flex items-center justify-center border border-gray-200">
-                      <img
-                        key={`${image.id}-${laidOutPreviewState[image.id]?.version ?? ''}`}
-                        src={getLaidOutImagePreviewUrl(image.id)}
-                        alt={asset?.filename ?? 'Laid out image'}
-                        className="w-full h-full object-contain border border-gray-300"
-                        onLoad={() =>
-                          setLaidOutPreviewState((prev) => {
-                            const next = {
-                              ...prev,
-                              [image.id]: prev[image.id]
-                                ? { ...prev[image.id]!, status: 'ready' }
-                                : {
-                                    status: 'ready',
-                                    version: `${Date.now()}`,
-                                  },
-                            } satisfies LaidOutPreviewStateMap;
-                            laidOutPreviewStateRef.current = next;
-                            return next;
-                          })
-                        }
-                        onError={(e) => {
-                          const target = e.target as HTMLImageElement;
-                          target.style.visibility = 'hidden';
-                          setLaidOutPreviewState((prev) => {
-                            const next = {
-                              ...prev,
-                              [image.id]: prev[image.id]
-                                ? { ...prev[image.id]!, status: 'error' }
-                                : {
-                                    status: 'error',
-                                    version: `${Date.now()}`,
-                                  },
-                            } satisfies LaidOutPreviewStateMap;
-                            laidOutPreviewStateRef.current = next;
-                            return next;
-                          });
-                          if (asset) {
-                            target.src = asset.url ?? `/projects/${projectId}/images/${asset.filename}`;
-                            target.style.visibility = 'visible';
-                            target.className =
-                              'max-w-full max-h-full object-contain border border-gray-300';
-                          }
-                        }}
-                      />
-                      {(() => {
-                        const status = laidOutPreviewState[image.id]?.status ?? 'loading';
-                        if (status === 'ready') return null;
-                        return (
-                          <div className="absolute inset-0 flex items-center justify-center bg-gray-100 text-gray-500 text-xs">
-                            {status === 'loading' ? (
-                              <div className="text-center space-y-1">
-                                <div className="text-2xl">⏳</div>
-                                <div>Rendering preview…</div>
-                              </div>
-                            ) : (
-                              <div className="text-center space-y-1 text-gray-400">
-                                <div className="text-2xl">📐</div>
-                                <div>Preview not available</div>
-                              </div>
-                            )}
+                      {previewRenderMode === 'client' ? (
+                        computation && assetWithUrl ? (
+                          <ImageLayoutViewportPreview
+                            asset={assetWithUrl}
+                            computation={computation}
+                            maxSizePx={320}
+                            minHeightPx={0}
+                            className="bg-transparent border-0 shadow-none p-0"
+                          />
+                        ) : (
+                          <div className="text-gray-400 text-center text-xs space-y-1 p-4">
+                            <div className="text-2xl">ℹ️</div>
+                            <p>No layout result yet</p>
                           </div>
-                        );
-                      })()}
+                        )
+                      ) : (
+                        <>
+                          <img
+                            key={`${image.id}-${laidOutPreviewState[image.id]?.version ?? ''}`}
+                            src={getLaidOutImagePreviewUrl(image.id)}
+                            alt={asset?.filename ?? 'Laid out image'}
+                            className="w-full h-full object-contain border border-gray-300"
+                            onLoad={() =>
+                              setLaidOutPreviewState((prev) => {
+                                const next = {
+                                  ...prev,
+                                  [image.id]: prev[image.id]
+                                    ? { ...prev[image.id]!, status: 'ready' }
+                                    : {
+                                        status: 'ready',
+                                        version: `${Date.now()}`,
+                                      },
+                                } satisfies LaidOutPreviewStateMap;
+                                laidOutPreviewStateRef.current = next;
+                                return next;
+                              })
+                            }
+                            onError={(e) => {
+                              const target = e.target as HTMLImageElement;
+                              target.style.visibility = 'hidden';
+                              setLaidOutPreviewState((prev) => {
+                                const next = {
+                                  ...prev,
+                                  [image.id]: prev[image.id]
+                                    ? { ...prev[image.id]!, status: 'error' }
+                                    : {
+                                        status: 'error',
+                                        version: `${Date.now()}`,
+                                      },
+                                } satisfies LaidOutPreviewStateMap;
+                                laidOutPreviewStateRef.current = next;
+                                return next;
+                              });
+                              if (asset) {
+                                target.src =
+                                  asset.url ?? `/projects/${projectId}/images/${asset.filename}`;
+                                target.style.visibility = 'visible';
+                                target.className =
+                                  'max-w-full max-h-full object-contain border border-gray-300';
+                              }
+                            }}
+                          />
+                          {(() => {
+                            if (previewRenderMode !== 'server') return null;
+                            const status = laidOutPreviewState[image.id]?.status ?? 'loading';
+                            if (status === 'ready') return null;
+                            return (
+                              <div className="absolute inset-0 flex items-center justify-center bg-gray-100 text-gray-500 text-xs">
+                                {status === 'loading' ? (
+                                  <div className="text-center space-y-1">
+                                    <div className="text-2xl">⏳</div>
+                                    <div>Rendering preview…</div>
+                                  </div>
+                                ) : (
+                                  <div className="text-center space-y-1 text-gray-400">
+                                    <div className="text-2xl">📐</div>
+                                    <div>Preview not available</div>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
+                        </>
+                      )}
                     </div>
 
                     <div>
@@ -1675,6 +1755,7 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
       {editingLaidOutId && (() => {
         const editingImage = laidOutImages.find((img) => img.id === editingLaidOutId);
         const editingAsset = editingImage ? assets.find((a) => a.id === editingImage.asset_id) : null;
+        const editingAssetForViewport = resolveAssetWithUrl(editingAsset);
         const editingTemplate = editingImage ? templates.find((t) => t.id === editingImage.template_id) : null;
         
         return (
@@ -1697,79 +1778,98 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
               </CardHeader>
               <CardBody>
                 <div className="grid lg:grid-cols-2 gap-6">
-                  {/* Left: Backend-Rendered Preview */}
+                  {/* Left: Preview Panel */}
                   <div className="bg-gray-50 p-6 rounded-lg flex items-center justify-center min-h-[400px]">
                     {editingImage ? (
-                      <div className="text-center w-full">
-                        <div className="relative bg-white border-2 border-gray-400 shadow-lg mb-4 inline-block max-w-full">
-                          <img
-                            key={`${editingImage.id}-${laidOutPreviewState[editingImage.id]?.version ?? previewImageVersion}`}
-                            src={getLaidOutImagePreviewUrl(editingImage.id, 'full')}
-                            alt="Preview with overrides"
-                            className="max-w-sm max-h-80 object-contain border border-gray-300 shadow-sm rounded"
-                            onError={(e) => {
-                              const target = e.target as HTMLImageElement;
-                              target.style.visibility = 'hidden';
-                              setLaidOutPreviewState((prev) => {
-                                const next = {
-                                  ...prev,
-                                  [editingImage.id]: prev[editingImage.id]
-                                    ? { ...prev[editingImage.id]!, status: 'error' }
-                                    : {
-                                        status: 'error',
-                                        version: `${Date.now()}`,
-                                      },
-                                } satisfies LaidOutPreviewStateMap;
-                                laidOutPreviewStateRef.current = next;
-                                return next;
-                              });
-                            }}
-                            onLoad={() =>
-                              setLaidOutPreviewState((prev) => {
-                                const next = {
-                                  ...prev,
-                                  [editingImage.id]: prev[editingImage.id]
-                                    ? { ...prev[editingImage.id]!, status: 'ready' }
-                                    : {
-                                        status: 'ready',
-                                        version: `${Date.now()}`,
-                                      },
-                                } satisfies LaidOutPreviewStateMap;
-                                laidOutPreviewStateRef.current = next;
-                                return next;
-                              })
-                            }
-                          />
-                          {(() => {
-                            const status = laidOutPreviewState[editingImage.id]?.status ?? 'loading';
-                            if (status === 'ready') return null;
-                            return (
-                              <div className="absolute inset-0 flex items-center justify-center bg-white bg-opacity-80 text-gray-500 text-sm rounded">
-                                {status === 'loading' ? (
-                                  <div className="text-center space-y-1">
-                                    <div className="text-3xl">⏳</div>
-                                    <div>Rendering preview…</div>
+                      <div className="w-full space-y-4">
+                        <div className="grid gap-4 md:grid-cols-2">
+                          <div className="space-y-2">
+                            <div className="text-xs font-semibold uppercase tracking-wide text-gray-500 text-center md:text-left">
+                              Client Preview (HTML)
+                            </div>
+                            <ImageLayoutViewportPreview
+                              asset={editingAssetForViewport ?? null}
+                              computation={editingComputedPreview}
+                              minHeightPx={280}
+                              maxSizePx={420}
+                              isComputing={editingClientComputing}
+                            />
+                          </div>
+                          <div className="space-y-2">
+                            <div className="text-xs font-semibold uppercase tracking-wide text-gray-500 text-center md:text-left">
+                              Server Preview (PNG)
+                            </div>
+                            <div className="relative bg-white border-2 border-gray-400 shadow-lg inline-flex items-center justify-center p-4 min-h-[280px]">
+                              <img
+                                key={`${editingImage.id}-${laidOutPreviewState[editingImage.id]?.version ?? previewImageVersion}`}
+                                src={getLaidOutImagePreviewUrl(editingImage.id, 'full')}
+                                alt="Preview with overrides"
+                                className="max-w-sm max-h-72 object-contain border border-gray-300 shadow-sm rounded"
+                                onError={(e) => {
+                                  const target = e.target as HTMLImageElement;
+                                  target.style.visibility = 'hidden';
+                                  setLaidOutPreviewState((prev) => {
+                                    const next = {
+                                      ...prev,
+                                      [editingImage.id]: prev[editingImage.id]
+                                        ? { ...prev[editingImage.id]!, status: 'error' }
+                                        : {
+                                            status: 'error',
+                                            version: `${Date.now()}`,
+                                          },
+                                    } satisfies LaidOutPreviewStateMap;
+                                    laidOutPreviewStateRef.current = next;
+                                    return next;
+                                  });
+                                }}
+                                onLoad={() =>
+                                  setLaidOutPreviewState((prev) => {
+                                    const next = {
+                                      ...prev,
+                                      [editingImage.id]: prev[editingImage.id]
+                                        ? { ...prev[editingImage.id]!, status: 'ready' }
+                                        : {
+                                            status: 'ready',
+                                            version: `${Date.now()}`,
+                                          },
+                                    } satisfies LaidOutPreviewStateMap;
+                                    laidOutPreviewStateRef.current = next;
+                                    return next;
+                                  })
+                                }
+                              />
+                              {(() => {
+                                const status = laidOutPreviewState[editingImage.id]?.status ?? 'loading';
+                                if (status === 'ready') return null;
+                                return (
+                                  <div className="absolute inset-0 flex items-center justify-center bg-white bg-opacity-80 text-gray-500 text-sm rounded">
+                                    {status === 'loading' ? (
+                                      <div className="text-center space-y-1">
+                                        <div className="text-3xl">⏳</div>
+                                        <div>Rendering preview…</div>
+                                      </div>
+                                    ) : (
+                                      <div className="text-center space-y-1 text-gray-400">
+                                        <div className="text-3xl">📐</div>
+                                        <div>Preview not available</div>
+                                      </div>
+                                    )}
                                   </div>
-                                ) : (
-                                  <div className="text-center space-y-1 text-gray-400">
-                                    <div className="text-3xl">📐</div>
-                                    <div>Preview not available</div>
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          })()}
+                                );
+                              })()}
+                            </div>
+                            <p className="text-[11px] text-gray-500 text-center md:text-left">
+                              PNG refreshes after the Go renderer finishes.
+                            </p>
+                          </div>
                         </div>
-                        <p className="text-xs text-gray-500">
-                          Backend-rendered preview • Scale: {editUserScale.toFixed(2)}×
-                        </p>
-                        <p className="text-xs text-gray-400 mt-1">
-                          Adjust sliders to auto-refresh this preview
+                        <p className="text-xs text-gray-500 text-center md:text-left">
+                          Client preview reflects computation instantly; server preview may lag while rendering.
                         </p>
                       </div>
                     ) : (
-                      <div className="text-gray-400">
-                        <div className="text-4xl mb-2">📐</div>
+                      <div className="text-gray-400 text-center space-y-2">
+                        <div className="text-4xl">📐</div>
                         <p className="text-sm">Loading...</p>
                       </div>
                     )}

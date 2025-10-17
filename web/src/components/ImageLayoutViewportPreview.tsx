@@ -12,6 +12,7 @@ interface ImageLayoutViewportPreviewProps {
   computation?: ImageLayoutComputation | null;
   className?: string;
   maxSizePx?: number;
+  minHeightPx?: number;
   isComputing?: boolean;
 }
 
@@ -31,7 +32,7 @@ interface DerivedGeometry {
 }
 
 const baseContainerClasses =
-  'bg-white border-2 border-gray-400 shadow-lg flex items-center justify-center p-4 min-h-[320px]';
+  'bg-white border-2 border-gray-400 shadow-lg flex items-center justify-center p-4';
 
 const debugLog = (label: string, payload?: unknown) => {
   if (!import.meta.env.DEV) return;
@@ -47,6 +48,7 @@ export const ImageLayoutViewportPreview: React.FC<ImageLayoutViewportPreviewProp
   computation,
   className,
   maxSizePx = 480,
+  minHeightPx = 320,
   isComputing = false,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -277,10 +279,13 @@ export const ImageLayoutViewportPreview: React.FC<ImageLayoutViewportPreviewProp
   }, [asset?.id, computation]);
 
   const combinedClassName = [baseContainerClasses, className].filter(Boolean).join(' ');
+  const containerStyle: React.CSSProperties = {
+    minHeight: minHeightPx,
+  };
 
   if (!asset) {
     return (
-      <div className={combinedClassName}>
+      <div className={combinedClassName} style={containerStyle}>
         <div className="text-gray-400 text-center space-y-1">
           <div className="text-3xl">🖼️</div>
           <p className="text-xs">Select an asset to preview this template</p>
@@ -291,7 +296,7 @@ export const ImageLayoutViewportPreview: React.FC<ImageLayoutViewportPreviewProp
 
   if (!computation) {
     return (
-      <div className={combinedClassName}>
+      <div className={combinedClassName} style={containerStyle}>
         <div className="text-gray-500 text-center space-y-1">
           <div className="text-3xl">{isComputing ? '⏳' : 'ℹ️'}</div>
           <p className="text-xs">
@@ -304,7 +309,7 @@ export const ImageLayoutViewportPreview: React.FC<ImageLayoutViewportPreviewProp
 
   if (imageState.status === 'loading') {
     return (
-      <div className={combinedClassName}>
+      <div className={combinedClassName} style={containerStyle}>
         <div className="text-gray-500 text-center space-y-1">
           <div className="text-3xl">📥</div>
           <p className="text-xs">Loading asset image…</p>
@@ -315,7 +320,7 @@ export const ImageLayoutViewportPreview: React.FC<ImageLayoutViewportPreviewProp
 
   if (imageState.status === 'error') {
     return (
-      <div className={combinedClassName}>
+      <div className={combinedClassName} style={containerStyle}>
         <div className="text-red-500 text-center space-y-1">
           <div className="text-3xl">⚠️</div>
           <p className="text-xs">{imageState.message}</p>
@@ -326,7 +331,7 @@ export const ImageLayoutViewportPreview: React.FC<ImageLayoutViewportPreviewProp
 
   if (!geometry) {
     return (
-      <div className={combinedClassName}>
+      <div className={combinedClassName} style={containerStyle}>
         <div className="text-gray-500 text-center space-y-1">
           <div className="text-3xl">ℹ️</div>
           <p className="text-xs">Layout geometry is unavailable</p>
@@ -336,7 +341,7 @@ export const ImageLayoutViewportPreview: React.FC<ImageLayoutViewportPreviewProp
   }
 
   return (
-    <div className={combinedClassName}>
+    <div className={combinedClassName} style={containerStyle}>
       <div
         className="w-full"
         style={{
