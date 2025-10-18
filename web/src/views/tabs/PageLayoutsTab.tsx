@@ -3,6 +3,7 @@ import { Button, Card, CardBody, CardHeader, Input } from '../../components/ui';
 import { SliderInput } from '../../components/SliderInput';
 import { AnchorGrid } from '../../components/AnchorGrid';
 import {
+  useGetAssetsQuery,
   useGetPageTemplatesQuery,
   useGetLaidOutPagesQuery,
   useGetLaidOutImagesQuery,
@@ -18,7 +19,9 @@ import {
   type LaidOutPage,
   type LaidOutImage,
   type ImageLayoutTemplate,
+  type Asset,
 } from '../../api';
+import { PageLayoutPreview, type PageLayoutResolvedSettings } from '../../components/PageLayoutPreview';
 
 interface PageLayoutsTabProps {
   projectId: string;
@@ -38,6 +41,7 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
   const laidOutPagesQuery = useGetLaidOutPagesQuery({ projectId });
   const laidOutImagesQuery = useGetLaidOutImagesQuery({ projectId });
   const imageLayoutTemplatesQuery = useGetImageLayoutTemplatesQuery({ projectId });
+  const assetsQuery = useGetAssetsQuery({ projectId });
 
   const [createPageTemplate] = useCreatePageTemplateMutation();
   const [createGlobalPageTemplate] = useCreateGlobalPageTemplateMutation();
@@ -55,6 +59,7 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
     () => imageLayoutTemplatesQuery.data ?? [],
     [imageLayoutTemplatesQuery.data]
   );
+  const assets = useMemo(() => assetsQuery.data ?? [], [assetsQuery.data]);
 
   const pageTemplateMap = useMemo(() => {
     const map = new Map<string, PageTemplate>();
@@ -79,6 +84,14 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
     }
     return map;
   }, [imageLayoutTemplates]);
+
+  const assetMap = useMemo(() => {
+    const map = new Map<string, Asset>();
+    for (const asset of assets) {
+      map.set(asset.id, asset);
+    }
+    return map;
+  }, [assets]);
 
   const coerceNumber = (value: unknown): number | undefined => {
     if (typeof value === 'number' && !Number.isNaN(value)) {
@@ -107,6 +120,46 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
         if (value !== undefined) {
           return value;
         }
+      }
+    }
+    return fallback;
+  };
+
+  const readTemplateBoolean = (
+    settings: Record<string, unknown> | undefined,
+    keys: string[],
+    fallback = false
+  ): boolean => {
+    if (!settings) return fallback;
+    for (const key of keys) {
+      if (Object.prototype.hasOwnProperty.call(settings, key)) {
+        const value = settings[key];
+        if (typeof value === 'boolean') return value;
+        if (typeof value === 'string') {
+          const lower = value.trim().toLowerCase();
+          if (lower === 'true') return true;
+          if (lower === 'false') return false;
+        }
+        if (typeof value === 'number') {
+          if (!Number.isNaN(value)) {
+            return value !== 0;
+          }
+        }
+      }
+    }
+    return fallback;
+  };
+
+  const readTemplateString = (
+    settings: Record<string, unknown> | undefined,
+    keys: string[],
+    fallback?: string | null
+  ): string | null | undefined => {
+    if (!settings) return fallback;
+    for (const key of keys) {
+      if (Object.prototype.hasOwnProperty.call(settings, key)) {
+        const value = settings[key];
+        if (typeof value === 'string') return value;
       }
     }
     return fallback;
@@ -189,6 +242,7 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
   const [selectedPageId, setSelectedPageId] = useState<string | null>(null);
   const [selectedLaidOutImageId, setSelectedLaidOutImageId] = useState<string>('');
   const [pagePreviewState, setPagePreviewState] = useState<PagePreviewState>({});
+  const [pagePreviewMode, setPagePreviewMode] = useState<'client' | 'server'>('client');
   // Template form state
   const [templateName, setTemplateName] = useState('');
   const [templateDescription, setTemplateDescription] = useState('');
@@ -555,15 +609,120 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
     return `/api/laid-out-pages/${encodeURIComponent(page.id)}/preview${suffix}`;
   };
 
+  const resolveAssetWithUrl = useCallback(
+    (asset?: Asset | null) => {
+      if (!asset) return null;
+      const fallback = `/projects/${encodeURIComponent(projectId)}/images/${asset.filename}`;
+      const url = asset.url && asset.url.trim() !== '' ? asset.url : fallback;
+      return { ...asset, url };
+    },
+    [projectId]
+  );
+
+  const resolvePageSettings = useCallback(
+    (template?: PageTemplate | null): PageLayoutResolvedSettings | null => {
+      if (!template) return null;
+      const settings = template.template as Record<string, unknown> | undefined;
+      const pageWidthIn =
+        readTemplateNumber(settings, ['pageWidthIn', 'page_width_in', 'PageWidthIn']) ?? 8.5;
+      const pageHeightIn =
+        readTemplateNumber(settings, ['pageHeightIn', 'page_height_in', 'PageHeightIn']) ?? 11;
+      const dpiValue = readTemplateNumber(settings, ['dpi', 'DPI']) ?? 300;
+      const marginTopIn =
+        readTemplateNumber(settings, ['marginTopIn', 'margin_top_in', 'MarginTopIn']) ?? 0;
+      const marginRightIn =
+        readTemplateNumber(settings, ['marginRightIn', 'margin_right_in', 'MarginRightIn']) ?? 0;
+      const marginBottomIn =
+        readTemplateNumber(settings, ['marginBottomIn', 'margin_bottom_in', 'MarginBottomIn']) ?? 0;
+      const marginLeftIn =
+        readTemplateNumber(settings, ['marginLeftIn', 'margin_left_in', 'MarginLeftIn']) ?? 0;
+      const positioning =
+        readTemplateString(settings, ['positioningMode', 'positioning_mode'], 'fill')?.toLowerCase() ??
+        'fill';
+      const isSpread = readTemplateBoolean(settings, ['isSpread', 'is_spread'], false);
+      const gutterWidthIn =
+        readTemplateNumber(settings, ['gutterWidthIn', 'gutter_width_in']) ?? 0;
+      const gutterOverlapIn =
+        readTemplateNumber(settings, ['gutterOverlapIn', 'gutter_overlap_in']) ?? 0;
+      const imageXIn = readTemplateNumber(settings, ['imageXIn', 'image_x_in']);
+      const imageYIn = readTemplateNumber(settings, ['imageYIn', 'image_y_in']);
+      const imageWidthIn = readTemplateNumber(settings, ['imageWidthIn', 'image_width_in']);
+      const imageHeightIn = readTemplateNumber(settings, ['imageHeightIn', 'image_height_in']);
+      const borderEnabled = readTemplateBoolean(settings, ['borderEnabled', 'border_enabled'], false);
+      const borderColor = readTemplateString(settings, ['borderColor', 'border_color'], null) ?? null;
+      const borderType = readTemplateString(settings, ['borderType', 'border_type'], null) ?? null;
+
+      return {
+        pageWidthIn,
+        pageHeightIn,
+        dpi: dpiValue,
+        marginTopIn,
+        marginRightIn,
+        marginBottomIn,
+        marginLeftIn,
+        positioningMode:
+          positioning === 'snap' || positioning === 'absolute' ? (positioning as 'snap' | 'absolute') : 'fill',
+        isSpread,
+        gutterWidthIn,
+        gutterOverlapIn,
+        imageXIn: imageXIn ?? undefined,
+        imageYIn: imageYIn ?? undefined,
+        imageWidthIn: imageWidthIn ?? undefined,
+        imageHeightIn: imageHeightIn ?? undefined,
+        borderEnabled,
+        borderColor,
+        borderType,
+      };
+    },
+    [readTemplateNumber, readTemplateString, readTemplateBoolean]
+  );
+
+  const PagePreviewModeToggle: React.FC<{ size?: 'sm' | 'md' }> = ({ size = 'md' }) => {
+    const padding =
+      size === 'sm'
+        ? 'px-2 py-1 text-[11px]'
+        : 'px-3 py-1.5 text-xs';
+    const baseClasses =
+      'font-medium focus:outline-none transition-colors';
+    const activeClasses = 'bg-primary-600 text-white';
+    const inactiveClasses = 'bg-white text-gray-600 hover:bg-gray-100';
+    return (
+      <div className="inline-flex rounded-md border border-gray-300 bg-white shadow-sm" role="group" aria-label="Page preview mode toggle">
+        <button
+          type="button"
+          className={`${padding} ${baseClasses} ${pagePreviewMode === 'client' ? activeClasses : inactiveClasses}`}
+          aria-pressed={pagePreviewMode === 'client'}
+          onClick={() => setPagePreviewMode('client')}
+        >
+          Client (HTML)
+        </button>
+        <button
+          type="button"
+          className={`${padding} ${baseClasses} border-l border-gray-200 ${pagePreviewMode === 'server' ? activeClasses : inactiveClasses}`}
+          aria-pressed={pagePreviewMode === 'server'}
+          onClick={() => setPagePreviewMode('server')}
+        >
+          Server (PNG)
+        </button>
+      </div>
+    );
+  };
+
   return (
     <div className="space-y-8">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h2 className="text-2xl font-bold text-gray-900">Page Layouts</h2>
           <p className="text-sm text-gray-500 mt-1">
             Create pages from laid-out images using templates
           </p>
+        </div>
+        <div className="flex items-center gap-3">
+          <span className="text-xs uppercase tracking-wide text-gray-400">
+            Preview Mode
+          </span>
+          <PagePreviewModeToggle size="sm" />
         </div>
       </div>
 
@@ -1088,7 +1247,10 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {laidOutPages.map((page) => {
             const template = pageTemplateMap.get(page.page_template_id);
+            const pageSettingsResolved = resolvePageSettings(template);
             const laidOutImage = laidOutImageMap.get(page.laid_out_image_id);
+            const asset = laidOutImage ? assetMap.get(laidOutImage.asset_id) : undefined;
+            const assetWithUrl = resolveAssetWithUrl(asset);
             const imageLayoutTemplate = laidOutImage
               ? imageLayoutTemplateMap.get(laidOutImage.template_id)
               : undefined;
@@ -1114,57 +1276,69 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
                 >
                   <CardBody className="space-y-3">
                     {/* Page Preview */}
-                    <div className="relative aspect-[4/5] bg-gray-100 rounded overflow-hidden flex items-center justify-center border border-gray-200">
-                      <img
-                        key={`${page.id}-${page.updated_at ?? page.created_at ?? ''}`}
-                        src={getPagePreviewUrl(page, 'thumbnail')}
-                        alt={`Page ${page.id}`}
-                        className="w-full h-full object-contain border border-gray-300"
-                        onLoad={() =>
-                          setPagePreviewState((prev) => ({
-                            ...prev,
-                            [page.id]: prev[page.id]
-                              ? { ...prev[page.id]!, status: 'ready' }
-                              : {
-                                  status: 'ready',
-                                  version: `${Date.now()}`,
-                                  updatedAt: page.updated_at ?? page.created_at ?? '',
-                                },
-                          }))
-                        }
-                        onError={(e) => {
-                          (e.target as HTMLImageElement).style.visibility = 'hidden';
-                          setPagePreviewState((prev) => ({
-                            ...prev,
-                            [page.id]: prev[page.id]
-                              ? { ...prev[page.id]!, status: 'error' }
-                              : {
-                                  status: 'error',
-                                  version: `${Date.now()}`,
-                                  updatedAt: page.updated_at ?? page.created_at ?? '',
-                                },
-                          }));
-                        }}
-                      />
-                      {(() => {
-                        const status = pagePreviewState[page.id]?.status ?? 'loading';
-                        if (status === 'ready') return null;
-                        return (
-                          <div className="absolute inset-0 flex items-center justify-center bg-gray-100 text-gray-500 text-xs">
-                            {status === 'loading' ? (
-                              <div className="text-center space-y-1">
-                                <div className="text-2xl">⏳</div>
-                                <div>Rendering preview…</div>
+                    <div className="relative bg-gray-100 rounded overflow-hidden flex items-center justify-center border border-gray-200">
+                      {pagePreviewMode === 'client' ? (
+                        <PageLayoutPreview
+                          asset={assetWithUrl}
+                          settings={pageSettingsResolved}
+                          layoutResult={layoutResult}
+                          maxSizePx={360}
+                          minHeightPx={200}
+                        />
+                      ) : (
+                        <>
+                          <img
+                            key={`${page.id}-${page.updated_at ?? page.created_at ?? ''}`}
+                            src={getPagePreviewUrl(page, 'thumbnail')}
+                            alt={`Page ${page.id}`}
+                            className="w-full h-full object-contain border border-gray-300"
+                            onLoad={() =>
+                              setPagePreviewState((prev) => ({
+                                ...prev,
+                                [page.id]: prev[page.id]
+                                  ? { ...prev[page.id]!, status: 'ready' }
+                                  : {
+                                      status: 'ready',
+                                      version: `${Date.now()}`,
+                                      updatedAt: page.updated_at ?? page.created_at ?? '',
+                                    },
+                              }))
+                            }
+                            onError={(e) => {
+                              (e.target as HTMLImageElement).style.visibility = 'hidden';
+                              setPagePreviewState((prev) => ({
+                                ...prev,
+                                [page.id]: prev[page.id]
+                                  ? { ...prev[page.id]!, status: 'error' }
+                                  : {
+                                      status: 'error',
+                                      version: `${Date.now()}`,
+                                      updatedAt: page.updated_at ?? page.created_at ?? '',
+                                    },
+                              }));
+                            }}
+                          />
+                          {(() => {
+                            const status = pagePreviewState[page.id]?.status ?? 'loading';
+                            if (status === 'ready') return null;
+                            return (
+                              <div className="absolute inset-0 flex items-center justify-center bg-gray-100 text-gray-500 text-xs">
+                                {status === 'loading' ? (
+                                  <div className="text-center space-y-1">
+                                    <div className="text-2xl">⏳</div>
+                                    <div>Rendering preview…</div>
+                                  </div>
+                                ) : (
+                                  <div className="text-center space-y-1 text-gray-400">
+                                    <div className="text-2xl">📄</div>
+                                    <div>Preview not available</div>
+                                  </div>
+                                )}
                               </div>
-                            ) : (
-                              <div className="text-center space-y-1 text-gray-400">
-                                <div className="text-2xl">📄</div>
-                                <div>Preview not available</div>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })()}
+                            );
+                          })()}
+                        </>
+                      )}
                     </div>
 
                     <div className="space-y-2">
@@ -1291,29 +1465,66 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
           </CardHeader>
           <CardBody>
             <div className="grid lg:grid-cols-2 gap-6">
-              {/* Preview */}
-              <div className="bg-gray-50 p-6 rounded-lg flex items-center justify-center">
-                <div className="w-full max-w-sm aspect-[4/5] bg-white border-2 border-gray-300 shadow-lg rounded overflow-hidden">
-                  {selectedPage.result ? (
-                    <img
-                      src={getPagePreviewUrl(selectedPage, 'full')}
-                      alt="Page preview"
-                      className="w-full h-full object-cover"
-                      onError={(e) => {
-                        (e.target as HTMLImageElement).style.display = 'none';
-                        (e.target as HTMLImageElement).parentElement!.innerHTML = '<div class="flex items-center justify-center h-full text-gray-400"><div class="text-center"><div class="text-4xl mb-2">📄</div><div class="text-sm">Preview not available</div></div></div>';
-                      }}
-                    />
-                  ) : (
-                    <div className="flex items-center justify-center h-full">
-                      <div className="text-gray-400 text-center">
-                        <div className="text-4xl mb-2">⏳</div>
-                        <div className="text-sm">Rendering...</div>
+              {(() => {
+                const tpl = pageTemplateMap.get(selectedPage.page_template_id);
+                const settingsResolved = resolvePageSettings(tpl);
+                const selectedLaidOutImage = laidOutImageMap.get(selectedPage.laid_out_image_id);
+                const selectedAsset = selectedLaidOutImage
+                  ? assetMap.get(selectedLaidOutImage.asset_id)
+                  : undefined;
+                const selectedAssetWithUrl = resolveAssetWithUrl(selectedAsset);
+                const selectedLayoutResult = selectedLaidOutImage?.result?.result ?? null;
+                return (
+                  <div className="bg-gray-50 p-6 rounded-lg flex items-center justify-center">
+                    <div className="w-full space-y-4">
+                      <div className="grid gap-4 md:grid-cols-2">
+                        <div className="space-y-2">
+                          <div className="text-xs font-semibold uppercase tracking-wide text-gray-500 text-center md:text-left">
+                            Client Preview (HTML)
+                          </div>
+                          <PageLayoutPreview
+                            asset={selectedAssetWithUrl}
+                            settings={settingsResolved}
+                            layoutResult={selectedLayoutResult}
+                            minHeightPx={320}
+                            maxSizePx={480}
+                          />
+                        </div>
+                        <div className="space-y-2">
+                          <div className="text-xs font-semibold uppercase tracking-wide text-gray-500 text-center md:text-left">
+                            Server Preview (PNG)
+                          </div>
+                          <div className="relative bg-white border-2 border-gray-400 shadow-lg flex items-center justify-center p-4 min-h-[320px]">
+                            {selectedPage.result ? (
+                              <img
+                                src={getPagePreviewUrl(selectedPage, 'full')}
+                                alt="Page preview"
+                                className="max-w-full max-h-96 object-contain border border-gray-300 shadow-sm rounded"
+                                onError={(e) => {
+                                  (e.target as HTMLImageElement).style.display = 'none';
+                                  (e.target as HTMLImageElement).parentElement!.innerHTML =
+                                    '<div class="flex items-center justify-center h-full text-gray-400"><div class="text-center"><div class="text-4xl mb-2">📄</div><div class="text-sm">Preview not available</div></div></div>';
+                                }}
+                              />
+                            ) : (
+                              <div className="text-gray-400 text-center space-y-1">
+                                <div className="text-4xl">⏳</div>
+                                <p className="text-xs">Rendering preview…</p>
+                              </div>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-gray-500 text-center md:text-left">
+                            PNG refreshes once the backend render finishes.
+                          </p>
+                        </div>
                       </div>
+                      <p className="text-xs text-gray-500 text-center md:text-left">
+                        Client preview leverages the stored layout computation for instant feedback.
+                      </p>
                     </div>
-                  )}
-                </div>
-              </div>
+                  </div>
+                );
+              })()}
 
               {/* Info */}
               <div className="space-y-4">
