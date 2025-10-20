@@ -63,50 +63,27 @@ export const ImageLayoutViewportPreview: React.FC<ImageLayoutViewportPreviewProp
       return null;
     }
 
-    const dpi = settings.dpi > 0 ? settings.dpi : 300;
-    let widthIn = settings.paper_width_in;
-    let heightIn = settings.paper_height_in;
-    const orientation =
-      typeof settings.orientation === 'string'
-        ? settings.orientation.trim().toLowerCase()
-        : '';
-    if (orientation === 'landscape' && widthIn < heightIn) {
-      [widthIn, heightIn] = [heightIn, widthIn];
-    } else if (orientation === 'portrait' && widthIn > heightIn) {
-      [widthIn, heightIn] = [heightIn, widthIn];
-    }
+    // For image layouts, we render ONLY the content area (canvas_rect)
+    // Margins define the output size, not white space
+    const canvasRect: ImageLayoutRect = result.canvas_rect ?? { x: 0, y: 0, w: 100, h: 100 };
+    const targetRect: ImageLayoutRect = result.target_rect ?? canvasRect;
+    const sourceRect: ImageLayoutRect = result.source_rect ?? canvasRect;
 
-    const pageWidthPx = Math.max(1, Math.round(widthIn * dpi));
-    const pageHeightPx = Math.max(1, Math.round(heightIn * dpi));
+    // Canvas dimensions = content area only (no margins)
+    const pageWidthPx = Math.max(1, Math.round(canvasRect.w));
+    const pageHeightPx = Math.max(1, Math.round(canvasRect.h));
 
-    const canvasRect: ImageLayoutRect = result.canvas_rect ?? {
-      x: 0,
-      y: 0,
-      w: pageWidthPx,
-      h: pageHeightPx,
-    };
-    const targetRect: ImageLayoutRect = result.target_rect ?? {
-      x: 0,
-      y: 0,
-      w: pageWidthPx,
-      h: pageHeightPx,
-    };
-    const sourceRect: ImageLayoutRect = result.source_rect ?? {
-      x: 0,
-      y: 0,
-      w: pageWidthPx,
-      h: pageHeightPx,
-    };
-
-    const marginLeft = Math.max(0, canvasRect.x);
-    const marginTop = Math.max(0, canvasRect.y);
-    const marginRight = Math.max(0, pageWidthPx - (canvasRect.x + canvasRect.w));
-    const marginBottom = Math.max(0, pageHeightPx - (canvasRect.y + canvasRect.h));
+    // No margins in image layout rendering
+    const marginLeft = 0;
+    const marginTop = 0;
+    const marginRight = 0;
+    const marginBottom = 0;
 
     const clampedMaxSize = Math.max(160, maxSizePx);
     const scaleDown = Math.min(1, clampedMaxSize / Math.max(pageWidthPx, pageHeightPx));
     const displayWidthPx = Math.max(1, Math.round(pageWidthPx * scaleDown));
     const displayHeightPx = Math.max(1, Math.round(pageHeightPx * scaleDown));
+    
     return {
       pageWidthPx,
       pageHeightPx,
@@ -195,55 +172,39 @@ export const ImageLayoutViewportPreview: React.FC<ImageLayoutViewportPreviewProp
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // Page background
+    // White background for content area
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, pageWidthPx, pageHeightPx);
 
-    // Margins
-    if (geometry.marginTop > 0) {
-      ctx.fillStyle = '#f3f4f6';
-      ctx.fillRect(0, 0, pageWidthPx, geometry.marginTop);
-    }
-    if (geometry.marginBottom > 0) {
-      ctx.fillStyle = '#f3f4f6';
-      ctx.fillRect(0, pageHeightPx - geometry.marginBottom, pageWidthPx, geometry.marginBottom);
-    }
-    if (geometry.marginLeft > 0) {
-      ctx.fillStyle = '#f3f4f6';
-      ctx.fillRect(0, 0, geometry.marginLeft, pageHeightPx);
-    }
-    if (geometry.marginRight > 0) {
-      ctx.fillStyle = '#f3f4f6';
-      ctx.fillRect(pageWidthPx - geometry.marginRight, 0, geometry.marginRight, pageHeightPx);
-    }
-
-    // Canvas/content outline
-    ctx.save();
-    ctx.strokeStyle = '#d1d5db';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(0.5, 0.5, pageWidthPx - 1, pageHeightPx - 1);
-    ctx.restore();
-
-    if (geometry.marginTop > 0 || geometry.marginRight > 0 || geometry.marginBottom > 0 || geometry.marginLeft > 0) {
-      ctx.save();
-      ctx.setLineDash([6, 4]);
-      ctx.strokeStyle = '#9ca3af';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(canvasRect.x + 0.5, canvasRect.y + 0.5, Math.max(0, canvasRect.w - 1), Math.max(0, canvasRect.h - 1));
-      ctx.restore();
-    }
-
     // Draw the placed image
+    // Adjust coordinates: targetRect is relative to canvasRect origin
+    // Since we're rendering only the content area, subtract canvasRect offset
     if (sourceRect.w > 0 && sourceRect.h > 0 && targetRect.w > 0 && targetRect.h > 0) {
       ctx.imageSmoothingEnabled = true;
+      
+      // Adjust target coordinates to be relative to content area (0,0)
+      const adjustedTargetX = targetRect.x - canvasRect.x;
+      const adjustedTargetY = targetRect.y - canvasRect.y;
+      
+      // Debug logging for comparison with server-side rendering
+      console.log('[Client Render] Drawing image (content-area only)');
+      console.log('  canvasSize (content):', pageWidthPx, 'x', pageHeightPx);
+      console.log('  canvasRect:', canvasRect);
+      console.log('  sourceRect:', sourceRect);
+      console.log('  targetRect (original):', targetRect);
+      console.log('  targetRect (adjusted):', {x: adjustedTargetX, y: adjustedTargetY, w: targetRect.w, h: targetRect.h});
+      console.log('  ctx.drawImage params:');
+      console.log('    source: (', sourceRect.x, ',', sourceRect.y, ')', sourceRect.w, 'x', sourceRect.h);
+      console.log('    target: (', adjustedTargetX, ',', adjustedTargetY, ')', targetRect.w, 'x', targetRect.h);
+      
       ctx.drawImage(
         imageEl,
         sourceRect.x,
         sourceRect.y,
         sourceRect.w,
         sourceRect.h,
-        targetRect.x,
-        targetRect.y,
+        adjustedTargetX,
+        adjustedTargetY,
         targetRect.w,
         targetRect.h
       );

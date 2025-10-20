@@ -69,31 +69,69 @@ func Render(ctx RenderContext) (*RenderResult, error) {
 		
 		// If target fits entirely within canvas, use the whole cropped source
 		if fullTargetRect.Eq(visibleTargetRect) {
+			fmt.Printf("[Render] Target fits in canvas, using full cropped source\n")
+			fmt.Printf("  visibleTarget: %v\n", visibleTargetRect)
+			fmt.Printf("  croppedBounds: %v\n", croppedBounds)
 			xdraw.CatmullRom.Scale(canvas, visibleTargetRect, croppedSrc, croppedBounds, draw.Src, nil)
 		} else {
 			// Calculate which portion of source to draw
 			// The visible rect is a sub-rectangle of the full target rect
 			// We need the corresponding sub-rectangle of the source
 			
-			scaleX := float64(croppedBounds.Dx()) / float64(targetW)
-			scaleY := float64(croppedBounds.Dy()) / float64(targetH)
+			// Use the original floating-point dimensions from the computation
+			// to avoid cumulative rounding errors
+			targetWFloat := ctx.Result.TargetRect.W
+			targetHFloat := ctx.Result.TargetRect.H
+			targetXFloat := ctx.Result.TargetRect.X - ctx.Result.CanvasRect.X
+			targetYFloat := ctx.Result.TargetRect.Y - ctx.Result.CanvasRect.Y
 			
-			// Offset from fullTarget origin to visibleTarget origin
-			offsetX := visibleTargetRect.Min.X - fullTargetRect.Min.X
-			offsetY := visibleTargetRect.Min.Y - fullTargetRect.Min.Y
+			sourceWFloat := ctx.Result.SourceRect.W
+			sourceHFloat := ctx.Result.SourceRect.H
 			
-			// Map to source coordinates
-			srcX := int(float64(offsetX)*scaleX + 0.5)
-			srcY := int(float64(offsetY)*scaleY + 0.5)
-			srcW := int(float64(visibleTargetRect.Dx())*scaleX + 0.5)
-			srcH := int(float64(visibleTargetRect.Dy())*scaleY + 0.5)
+			// Scale factors source/target
+			scaleX := sourceWFloat / targetWFloat
+			scaleY := sourceHFloat / targetHFloat
 			
+			// How much of the target is clipped at the top-left
+			// (distance from fullTarget origin to visibleTarget origin)
+			clipLeftFloat := float64(visibleTargetRect.Min.X) - targetXFloat
+			clipTopFloat := float64(visibleTargetRect.Min.Y) - targetYFloat
+			
+			// Map clipped amount to source coordinates
+			srcClipX := clipLeftFloat * scaleX
+			srcClipY := clipTopFloat * scaleY
+			
+			// Visible dimensions in source coordinates
+			srcVisibleW := float64(visibleTargetRect.Dx()) * scaleX
+			srcVisibleH := float64(visibleTargetRect.Dy()) * scaleY
+			
+			// Calculate source sub-rectangle in original image coordinates
+			srcX0 := ctx.Result.SourceRect.X + srcClipX
+			srcY0 := ctx.Result.SourceRect.Y + srcClipY
+			srcX1 := srcX0 + srcVisibleW
+			srcY1 := srcY0 + srcVisibleH
+			
+			// Convert to integer image coordinates
 			srcSubRect := image.Rect(
-				croppedBounds.Min.X+srcX,
-				croppedBounds.Min.Y+srcY,
-				croppedBounds.Min.X+srcX+srcW,
-				croppedBounds.Min.Y+srcY+srcH,
+				int(srcX0+0.5),
+				int(srcY0+0.5),
+				int(srcX1+0.5),
+				int(srcY1+0.5),
 			).Intersect(croppedBounds)
+			
+			fmt.Printf("[Render] Target extends outside canvas, calculating sub-rect\n")
+			fmt.Printf("  fullTarget: %v (float: %.1f,%.1f %.1fx%.1f)\n", 
+				fullTargetRect, targetXFloat, targetYFloat, targetWFloat, targetHFloat)
+			fmt.Printf("  visibleTarget: %v\n", visibleTargetRect)
+			fmt.Printf("  sourceRect (float): %.1f,%.1f %.1fx%.1f\n", 
+				ctx.Result.SourceRect.X, ctx.Result.SourceRect.Y, sourceWFloat, sourceHFloat)
+			fmt.Printf("  croppedBounds: %v\n", croppedBounds)
+			fmt.Printf("  scaleX=%.6f, scaleY=%.6f\n", scaleX, scaleY)
+			fmt.Printf("  clip: (%.2f, %.2f)\n", clipLeftFloat, clipTopFloat)
+			fmt.Printf("  srcClip: (%.2f, %.2f)\n", srcClipX, srcClipY)
+			fmt.Printf("  srcVisible: %.2fx%.2f\n", srcVisibleW, srcVisibleH)
+			fmt.Printf("  srcSubRect (float): (%.1f,%.1f)-(%.1f,%.1f)\n", srcX0, srcY0, srcX1, srcY1)
+			fmt.Printf("  srcSubRect (int): %v\n", srcSubRect)
 			
 			if !srcSubRect.Empty() {
 				xdraw.CatmullRom.Scale(canvas, visibleTargetRect, croppedSrc, srcSubRect, draw.Src, nil)
