@@ -680,6 +680,45 @@ export const api = createApi({
       ],
     }),
 
+    computePageLayout: builder.mutation<
+      {
+        settings: Record<string, unknown>;
+        page: {
+          width_px: number;
+          height_px: number;
+          width_in: number;
+          height_in: number;
+          dpi: number;
+        };
+        margins: {
+          top_px: number;
+          right_px: number;
+          bottom_px: number;
+          left_px: number;
+        };
+        content_rect: {
+          x: number;
+          y: number;
+          w: number;
+          h: number;
+        };
+        layout_result?: Record<string, unknown>;
+      },
+      {
+        settings: Record<string, unknown>;
+        laidOutImageId?: string;
+      }
+    >({
+      query: ({ settings, laidOutImageId }) => ({
+        url: '/page-layout/compute',
+        method: 'POST',
+        body: {
+          settings,
+          laid_out_image_id: laidOutImageId || undefined,
+        },
+      }),
+    }),
+
     getLaidOutImages: builder.query<LaidOutImage[], { projectId: string }>({
       query: ({ projectId }) =>
         `/projects/${encodeURIComponent(projectId)}/laid-out-images`,
@@ -1101,6 +1140,7 @@ export const {
   useCreatePageTemplateMutation,
   useUpdatePageTemplateMutation,
   useDeletePageTemplateMutation,
+  useComputePageLayoutMutation,
   useGetLaidOutImagesQuery,
   useGetLaidOutImageQuery,
   useCreateLaidOutImageMutation,

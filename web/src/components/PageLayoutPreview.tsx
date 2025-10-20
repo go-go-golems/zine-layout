@@ -133,9 +133,6 @@ export const PageLayoutPreview: React.FC<PageLayoutPreviewProps> = ({
 
   useEffect(() => {
     if (!geometry) return;
-    if (imageState.status !== 'ready') return;
-    const img = imageState.element;
-    if (!img) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -178,7 +175,7 @@ export const PageLayoutPreview: React.FC<PageLayoutPreviewProps> = ({
     if (marginRight > 0)
       ctx.fillRect(pageWidthPx - marginRight, 0, marginRight, pageHeightPx);
 
-    // Content outline
+    // Content outline (dashed gray)
     ctx.save();
     ctx.setLineDash([6, 4]);
     ctx.strokeStyle = '#d1d5db';
@@ -186,6 +183,7 @@ export const PageLayoutPreview: React.FC<PageLayoutPreviewProps> = ({
     ctx.strokeRect(contentRect.x + 0.5, contentRect.y + 0.5, Math.max(0, contentRect.w - 1), Math.max(0, contentRect.h - 1));
     ctx.restore();
 
+    // Spread center line
     if (settings?.isSpread) {
       const centerX = Math.round(pageWidthPx / 2);
       ctx.save();
@@ -199,7 +197,11 @@ export const PageLayoutPreview: React.FC<PageLayoutPreviewProps> = ({
       ctx.restore();
     }
 
-    const srcRect = (() => {
+    // Draw image if available
+    if (imageState.status === 'ready' && imageState.element) {
+      const img = imageState.element;
+      
+      const srcRect = (() => {
       if (!layoutResult || !layoutResult.source_rect) {
         return {
           x: 0,
@@ -263,19 +265,28 @@ export const PageLayoutPreview: React.FC<PageLayoutPreviewProps> = ({
       };
     })();
 
-    ctx.imageSmoothingEnabled = true;
-    ctx.drawImage(
-      img,
-      srcRect.x,
-      srcRect.y,
-      Math.max(1, srcRect.w),
-      Math.max(1, srcRect.h),
-      destination.x,
-      destination.y,
-      Math.max(1, destination.w),
-      Math.max(1, destination.h)
-    );
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(
+        img,
+        srcRect.x,
+        srcRect.y,
+        Math.max(1, srcRect.w),
+        Math.max(1, srcRect.h),
+        destination.x,
+        destination.y,
+        Math.max(1, destination.w),
+        Math.max(1, destination.h)
+      );
 
+      debug('draw-image', {
+        assetId: asset?.id,
+        srcRect,
+        destination,
+        positioningMode: settings?.positioningMode,
+      });
+    }
+
+    // Draw template border if enabled (before red border)
     if (settings?.borderEnabled) {
       ctx.save();
       ctx.strokeStyle = settings.borderColor || '#000000';
@@ -284,13 +295,26 @@ export const PageLayoutPreview: React.FC<PageLayoutPreviewProps> = ({
       ctx.restore();
     }
 
+    // Draw content area boundary (red) - LAST, always on top to show placement zone
+    ctx.save();
+    ctx.strokeStyle = '#ef4444'; // red-500
+    ctx.lineWidth = 3; // Thicker for visibility
+    ctx.setLineDash([]);
+    ctx.globalAlpha = 1.0; // Full opacity
+    ctx.strokeRect(
+      contentRect.x + 0.5,
+      contentRect.y + 0.5,
+      contentRect.w - 1,
+      contentRect.h - 1
+    );
+    ctx.restore();
+
     debug('draw-complete', {
       assetId: asset?.id,
       pageWidthPx,
       pageHeightPx,
       contentRect,
-      srcRect,
-      destination,
+      hasImage: imageState.status === 'ready',
       positioningMode: settings?.positioningMode,
     });
   }, [asset?.id, geometry, imageState, layoutResult, settings]);
@@ -317,18 +341,10 @@ export const PageLayoutPreview: React.FC<PageLayoutPreviewProps> = ({
     );
   }
 
-  if (!asset) {
-    return (
-      <div className={combinedClassName} style={containerStyle}>
-        <div className="text-gray-400 text-center space-y-1">
-          <div className="text-3xl">🖼️</div>
-          <p className="text-xs">Select a laid-out image to preview</p>
-        </div>
-      </div>
-    );
-  }
+  // If no asset provided, render page structure only (no error state)
+  const hasAsset = Boolean(asset);
 
-  if (imageState.status === 'loading' || isComputing) {
+  if (hasAsset && (imageState.status === 'loading' || isComputing)) {
     return (
       <div className={combinedClassName} style={containerStyle}>
         <div className="text-gray-500 text-center space-y-1">
@@ -339,7 +355,7 @@ export const PageLayoutPreview: React.FC<PageLayoutPreviewProps> = ({
     );
   }
 
-  if (imageState.status === 'error') {
+  if (hasAsset && imageState.status === 'error') {
     return (
       <div className={combinedClassName} style={containerStyle}>
         <div className="text-red-500 text-center space-y-1">

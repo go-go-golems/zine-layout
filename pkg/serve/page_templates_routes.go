@@ -9,7 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-go-golems/zine-layout/pkg/pagelayout"
 	"github.com/go-go-golems/zine-layout/pkg/repo"
+	"github.com/rs/zerolog/log"
 )
 
 // Project page template routes ------------------------------------------------
@@ -151,6 +153,18 @@ func (s *Server) handlePageTemplateRoutes(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	// Handle sub-routes
+	if len(parts) > 1 {
+		switch parts[1] {
+		case "compute":
+			s.handlePageTemplateCompute(w, r, templateID)
+			return
+		default:
+			http.NotFound(w, r)
+			return
+		}
+	}
+
 	switch r.Method {
 	case http.MethodGet:
 		tpl, err := s.repos.PageTemplates.Get(templateID)
@@ -234,4 +248,227 @@ func (s *Server) handlePageTemplateRoutes(w http.ResponseWriter, r *http.Request
 		w.Header().Set("Allow", "GET, PATCH, PUT, DELETE")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
+}
+
+// handlePageTemplateCompute computes page layout geometry for preview purposes.
+// POST /api/page-templates/{templateId}/compute
+// Body: { "laid_out_image_id": "..." (optional), "template_overrides": {...} (optional) }
+func (s *Server) handlePageTemplateCompute(w http.ResponseWriter, r *http.Request, templateID string) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var req struct {
+		LaidOutImageID    *string         `json:"laid_out_image_id"`
+		TemplateOverrides *map[string]any `json:"template_overrides"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		respondError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	// Fetch template
+	template, err := s.repos.PageTemplates.Get(templateID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			http.NotFound(w, r)
+			return
+		}
+		respondError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	// Parse template settings
+	var templateSettings map[string]any
+	if err := json.Unmarshal([]byte(template.TemplateJSON), &templateSettings); err != nil {
+		respondError(w, http.StatusBadRequest, fmt.Sprintf("invalid template JSON: %v", err))
+		return
+	}
+
+	// Apply overrides if provided
+	if req.TemplateOverrides != nil && len(*req.TemplateOverrides) > 0 {
+		for k, v := range *req.TemplateOverrides {
+			templateSettings[k] = v
+		}
+	}
+
+	// Convert to PageLayoutSettings
+	settingsBytes, err := json.Marshal(templateSettings)
+	if err != nil {
+		respondError(w, http.StatusBadRequest, fmt.Sprintf("marshal settings: %v", err))
+		return
+	}
+	var settings pagelayout.PageLayoutSettings
+	if err := json.Unmarshal(settingsBytes, &settings); err != nil {
+		respondError(w, http.StatusBadRequest, fmt.Sprintf("decode settings: %v", err))
+		return
+	}
+	if err := settings.Canonicalize(); err != nil {
+		respondError(w, http.StatusBadRequest, fmt.Sprintf("invalid settings: %v", err))
+		return
+	}
+
+	// Fetch laid-out image if provided
+	var layoutResult map[string]any
+	if req.LaidOutImageID != nil && *req.LaidOutImageID != "" {
+		laidOutImage, err := s.repos.LaidOutImages.Get(*req.LaidOutImageID)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				respondError(w, http.StatusBadRequest, fmt.Sprintf("laid-out image %s not found", *req.LaidOutImageID))
+				return
+			}
+			respondError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if laidOutImage.ResultJSON != "" {
+			var result map[string]any
+			if err := json.Unmarshal([]byte(laidOutImage.ResultJSON), &result); err == nil {
+				layoutResult = result
+			}
+		}
+	}
+
+	// Build response with geometry
+	contentRect := settings.ContentRectPx()
+	response := map[string]any{
+		"template_id": templateID,
+		"settings":    templateSettings,
+		"page": map[string]any{
+			"width_px":  settings.PixelWidth(),
+			"height_px": settings.PixelHeight(),
+			"width_in":  settings.PageWidthIn,
+			"height_in": settings.PageHeightIn,
+			"dpi":       settings.DPI,
+		},
+		"margins": map[string]any{
+			"top_px":    settings.InchesToPixels(settings.MarginTopIn),
+			"right_px":  settings.InchesToPixels(settings.MarginRightIn),
+			"bottom_px": settings.InchesToPixels(settings.MarginBottomIn),
+			"left_px":   settings.InchesToPixels(settings.MarginLeftIn),
+		},
+		"content_rect": map[string]any{
+			"x": contentRect.Min.X,
+			"y": contentRect.Min.Y,
+			"w": contentRect.Dx(),
+			"h": contentRect.Dy(),
+		},
+		"layout_result": layoutResult,
+	}
+
+	log.Debug().
+		Str("component", "http").
+		Str("route", "page_template_compute").
+		Str("template_id", templateID).
+		Interface("settings", templateSettings).
+		Interface("page", response["page"]).
+		Interface("content_rect", response["content_rect"]).
+		Bool("has_laid_out_image", req.LaidOutImageID != nil).
+		Msg("computed page template preview geometry")
+
+	writeJSON(w, http.StatusOK, response)
+}
+
+// handlePageLayoutCompute computes page layout geometry without requiring a saved template.
+// POST /api/page-layout/compute
+// Body: { "settings": {...}, "laid_out_image_id": "..." (optional) }
+func (s *Server) handlePageLayoutCompute(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var req struct {
+		Settings       map[string]any `json:"settings"`
+		LaidOutImageID *string        `json:"laid_out_image_id"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		respondError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	if req.Settings == nil {
+		respondError(w, http.StatusBadRequest, "settings are required")
+		return
+	}
+
+	// Convert to PageLayoutSettings
+	settingsBytes, err := json.Marshal(req.Settings)
+	if err != nil {
+		respondError(w, http.StatusBadRequest, fmt.Sprintf("marshal settings: %v", err))
+		return
+	}
+	var settings pagelayout.PageLayoutSettings
+	if err := json.Unmarshal(settingsBytes, &settings); err != nil {
+		respondError(w, http.StatusBadRequest, fmt.Sprintf("decode settings: %v", err))
+		return
+	}
+	if err := settings.Canonicalize(); err != nil {
+		respondError(w, http.StatusBadRequest, fmt.Sprintf("invalid settings: %v", err))
+		return
+	}
+
+	// Fetch laid-out image if provided
+	var layoutResult map[string]any
+	var laidOutImageID string
+	if req.LaidOutImageID != nil && *req.LaidOutImageID != "" {
+		laidOutImageID = *req.LaidOutImageID
+		laidOutImage, err := s.repos.LaidOutImages.Get(laidOutImageID)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				respondError(w, http.StatusBadRequest, fmt.Sprintf("laid-out image %s not found", laidOutImageID))
+				return
+			}
+			respondError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if laidOutImage.ResultJSON != "" {
+			var result map[string]any
+			if err := json.Unmarshal([]byte(laidOutImage.ResultJSON), &result); err == nil {
+				layoutResult = result
+			}
+		}
+	}
+
+	// Build response with geometry
+	contentRect := settings.ContentRectPx()
+	response := map[string]any{
+		"settings": req.Settings,
+		"page": map[string]any{
+			"width_px":  settings.PixelWidth(),
+			"height_px": settings.PixelHeight(),
+			"width_in":  settings.PageWidthIn,
+			"height_in": settings.PageHeightIn,
+			"dpi":       settings.DPI,
+		},
+		"margins": map[string]any{
+			"top_px":    settings.InchesToPixels(settings.MarginTopIn),
+			"right_px":  settings.InchesToPixels(settings.MarginRightIn),
+			"bottom_px": settings.InchesToPixels(settings.MarginBottomIn),
+			"left_px":   settings.InchesToPixels(settings.MarginLeftIn),
+		},
+		"content_rect": map[string]any{
+			"x": contentRect.Min.X,
+			"y": contentRect.Min.Y,
+			"w": contentRect.Dx(),
+			"h": contentRect.Dy(),
+		},
+		"layout_result": layoutResult,
+	}
+
+	log.Info().
+		Str("component", "http").
+		Str("route", "page_layout_compute").
+		Str("laid_out_image_id", laidOutImageID).
+		Interface("settings", req.Settings).
+		Int("page_width_px", settings.PixelWidth()).
+		Int("page_height_px", settings.PixelHeight()).
+		Int("content_width_px", contentRect.Dx()).
+		Int("content_height_px", contentRect.Dy()).
+		Bool("has_laid_out_image", req.LaidOutImageID != nil).
+		Msg("computed page layout geometry for preview")
+
+	writeJSON(w, http.StatusOK, response)
 }

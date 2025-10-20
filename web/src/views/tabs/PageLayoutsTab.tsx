@@ -12,6 +12,7 @@ import {
   useCreateGlobalPageTemplateMutation,
   useUpdatePageTemplateMutation,
   useDeletePageTemplateMutation,
+  useComputePageLayoutMutation,
   useCreateLaidOutPageMutation,
   useUpdateLaidOutPageMutation,
   useDeleteLaidOutPageMutation,
@@ -47,6 +48,7 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
   const [createGlobalPageTemplate] = useCreateGlobalPageTemplateMutation();
   const [updatePageTemplate] = useUpdatePageTemplateMutation();
   const [deletePageTemplate] = useDeletePageTemplateMutation();
+  const [computePageLayout] = useComputePageLayoutMutation();
   const [createLaidOutPage] = useCreateLaidOutPageMutation();
   const [updateLaidOutPage] = useUpdateLaidOutPageMutation();
   const [deleteLaidOutPage] = useDeleteLaidOutPageMutation();
@@ -243,6 +245,10 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
   const [selectedLaidOutImageId, setSelectedLaidOutImageId] = useState<string>('');
   const [pagePreviewState, setPagePreviewState] = useState<PagePreviewState>({});
   const [pagePreviewMode, setPagePreviewMode] = useState<'client' | 'server'>('client');
+  // Template preview state
+  const [templatePreviewImageId, setTemplatePreviewImageId] = useState<string>('');
+  const [templatePreviewComputation, setTemplatePreviewComputation] = useState<Record<string, unknown> | null>(null);
+  const [isComputingPreview, setIsComputingPreview] = useState(false);
   // Template form state
   const [templateName, setTemplateName] = useState('');
   const [templateDescription, setTemplateDescription] = useState('');
@@ -284,6 +290,114 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
       setSelectedTemplateId(pageTemplates[0]!.id);
     }
   }, [pageTemplates, selectedTemplateId]);
+
+  // Don't auto-select image - let user choose or keep it as "None"
+  // This allows previewing just the page structure
+
+  // Build preview settings from current form values
+  const buildPreviewSettings = useCallback(() => {
+    return {
+      pageWidthIn: pageWidth,
+      pageHeightIn: pageHeight,
+      dpi,
+      marginTopIn: uniformMargins ? marginAll : marginTop,
+      marginRightIn: uniformMargins ? marginAll : marginRight,
+      marginBottomIn: uniformMargins ? marginAll : marginBottom,
+      marginLeftIn: uniformMargins ? marginAll : marginLeft,
+      positioningMode,
+      isSpread,
+      gutterWidthIn: isSpread ? gutterWidth : 0,
+      gutterOverlapIn: isSpread ? gutterOverlap : 0,
+      imageXIn: positioningMode === 'absolute' ? imageX : undefined,
+      imageYIn: positioningMode === 'absolute' ? imageY : undefined,
+      imageWidthIn: positioningMode === 'absolute' ? imageWidth : undefined,
+      imageHeightIn: positioningMode === 'absolute' ? imageHeight : undefined,
+      borderEnabled,
+      borderColor,
+      borderType,
+    };
+  }, [
+    pageWidth,
+    pageHeight,
+    dpi,
+    uniformMargins,
+    marginAll,
+    marginTop,
+    marginRight,
+    marginBottom,
+    marginLeft,
+    positioningMode,
+    isSpread,
+    gutterWidth,
+    gutterOverlap,
+    imageX,
+    imageY,
+    imageWidth,
+    imageHeight,
+    borderEnabled,
+    borderColor,
+    borderType,
+  ]);
+
+  const templatePreviewSettings = useMemo<PageLayoutResolvedSettings | null>(() => {
+    if (!isCreatingTemplate && !editingTemplate) {
+      return null;
+    }
+    return buildPreviewSettings();
+  }, [isCreatingTemplate, editingTemplate, buildPreviewSettings]);
+
+  // Compute preview geometry on server when settings change
+  React.useEffect(() => {
+    if (!isCreatingTemplate && !editingTemplate) {
+      setTemplatePreviewComputation(null);
+      setIsComputingPreview(false);
+      return;
+    }
+
+    let cancelled = false;
+    const settings = buildPreviewSettings();
+    
+    console.log('[PageTemplate Preview] Settings changed, requesting server computation');
+    console.log('  Settings:', settings);
+    console.log('  LaidOutImageId:', templatePreviewImageId || '(none)');
+
+    const timeout = setTimeout(async () => {
+      if (cancelled) return;
+      setIsComputingPreview(true);
+      try {
+        const result = await computePageLayout({
+          settings,
+          laidOutImageId: templatePreviewImageId || undefined,
+        }).unwrap();
+        if (cancelled) return;
+        
+        console.log('[PageTemplate Preview] Server computation complete');
+        console.log('  Page:', result.page);
+        console.log('  ContentRect:', result.content_rect);
+        console.log('  Margins:', result.margins);
+        console.log('  LayoutResult:', result.layout_result);
+        
+        setTemplatePreviewComputation(result);
+        setIsComputingPreview(false);
+      } catch (err) {
+        if (cancelled) return;
+        console.error('[PageTemplate Preview] Server computation failed:', err);
+        setTemplatePreviewComputation(null);
+        setIsComputingPreview(false);
+      }
+    }, 300);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timeout);
+    };
+  }, [
+    isCreatingTemplate,
+    editingTemplate,
+    templatePreviewImageId,
+    buildPreviewSettings,
+    computePageLayout,
+  ]);
 
   React.useEffect(() => {
     setPagePreviewState((prev) => {
@@ -390,6 +504,7 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
     setImageY(0);
     setImageWidth(4);
     setImageHeight(6);
+    setTemplatePreviewImageId('');
   };
 
   const loadTemplateIntoForm = (template: PageTemplate) => {
@@ -1119,6 +1234,7 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
                         resetTemplateForm();
                         setIsCreatingTemplate(false);
                         setEditingTemplate(null);
+                        setTemplatePreviewImageId('');
                       }}
                     >
                       Cancel
@@ -1126,6 +1242,315 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
                     <Button type="submit">
                       {editingTemplate ? 'Save Changes' : 'Create Template'}
                     </Button>
+                  </div>
+                </div>
+
+                {/* Right: Live Preview Panel */}
+                <div className="space-y-4">
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                      Preview with Laid-Out Image (optional)
+                    </label>
+                    <select
+                      value={templatePreviewImageId}
+                      onChange={(e) => setTemplatePreviewImageId(e.target.value)}
+                      className="w-full border border-gray-300 rounded-md px-3 py-2 focus:border-primary-500 focus:ring-1 focus:ring-primary-500"
+                    >
+                      <option value="">⬜ None - Show page structure only</option>
+                      {laidOutImages.map((img) => {
+                        const asset = assetMap.get(img.asset_id);
+                        const imgLayoutTemplate = imageLayoutTemplateMap.get(img.template_id);
+                        return (
+                          <option key={img.id} value={img.id}>
+                            🖼️ {asset?.filename ?? img.id} • {imgLayoutTemplate?.name ?? 'Unknown layout'}
+                          </option>
+                        );
+                      })}
+                    </select>
+                    {laidOutImages.length === 0 && (
+                      <p className="text-xs text-amber-600 mt-2">
+                        💡 Create laid-out images first to preview them in this template
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Preview Panel */}
+                  <div className="space-y-4">
+                    {templatePreviewSettings ? (
+                      <>
+                        <div className="flex items-center justify-between text-sm">
+                          <span className="text-gray-600 font-medium">
+                            {templatePreviewImageId ? (() => {
+                              const img = laidOutImages.find((i) => i.id === templatePreviewImageId);
+                              const asset = img ? assetMap.get(img.asset_id) : null;
+                              return asset?.filename ?? 'Selected image';
+                            })() : 'No image selected'}
+                          </span>
+                          <span className={`text-xs font-semibold ${isComputingPreview ? 'text-amber-600' : 'text-green-600'}`}>
+                            {isComputingPreview ? 'Computing…' : 'Live Preview'}
+                          </span>
+                        </div>
+                        
+                        {/* Laid-Out Image Info & Ratio Comparison */}
+                        {templatePreviewImageId && (() => {
+                          const previewImage = laidOutImages.find((i) => i.id === templatePreviewImageId);
+                          const previewLayoutResult = previewImage?.result?.result ?? null;
+                          const previewAsset = previewImage ? assetMap.get(previewImage.asset_id) : null;
+                          const laidOutCanvasW = Math.round(previewLayoutResult?.canvas_rect?.w ?? 0);
+                          const laidOutCanvasH = Math.round(previewLayoutResult?.canvas_rect?.h ?? 0);
+                          const pageContentW = Math.round((pageWidth - (uniformMargins ? marginAll * 2 : marginLeft + marginRight)) * dpi);
+                          const pageContentH = Math.round((pageHeight - (uniformMargins ? marginAll * 2 : marginTop + marginBottom)) * dpi);
+                          
+                          if (!previewImage || !previewLayoutResult || !previewAsset) return (
+                            <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-3 text-xs text-yellow-800">
+                              ⚠️ Laid-out image data not available. Preview may not reflect actual placement.
+                            </div>
+                          );
+                          
+                          const sourceRatio = previewAsset.width / previewAsset.height;
+                          const laidOutRatio = laidOutCanvasW / laidOutCanvasH;
+                          const pageRatio = pageContentW / pageContentH;
+                          
+                          const formatRatio = (ratio: number) => {
+                            if (!isFinite(ratio) || ratio <= 0) return '—';
+                            return ratio.toFixed(3);
+                          };
+                          
+                          const getRatioLabel = (ratio: number) => {
+                            if (!isFinite(ratio) || ratio <= 0) return '';
+                            if (ratio > 1) return 'landscape';
+                            if (ratio < 1) return 'portrait';
+                            return 'square';
+                          };
+                          
+                          const compareRatios = (r1: number, r2: number) => {
+                            if (!isFinite(r1) || !isFinite(r2) || r1 <= 0 || r2 <= 0) return { diff: 0, pct: 0 };
+                            const diff = Math.abs(r1 - r2);
+                            const pct = (diff / r2) * 100;
+                            return { diff, pct };
+                          };
+                          
+                          const laidOutVsSource = compareRatios(laidOutRatio, sourceRatio);
+                          const pageVsLaidOut = compareRatios(pageRatio, laidOutRatio);
+                          
+                          return (
+                            <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 text-xs space-y-3">
+                              <div className="font-semibold text-blue-900">Dimension Analysis</div>
+                              
+                              {/* Dimensions Grid */}
+                              <div className="grid grid-cols-2 gap-2 text-blue-800">
+                                <div>
+                                  <div className="text-blue-600">Source Image</div>
+                                  <div className="font-mono">{previewAsset.width} × {previewAsset.height} px</div>
+                                </div>
+                                <div>
+                                  <div className="text-blue-600">Laid-Out Canvas</div>
+                                  <div className="font-mono">{laidOutCanvasW} × {laidOutCanvasH} px</div>
+                                </div>
+                                <div>
+                                  <div className="text-blue-600">Page Content Area</div>
+                                  <div className="font-mono">{pageContentW} × {pageContentH} px</div>
+                                </div>
+                                <div>
+                                  <div className="text-blue-600">Final Scale</div>
+                                  <div className="font-medium">
+                                    {(() => {
+                                      if (laidOutCanvasW === 0 || laidOutCanvasH === 0) return '—';
+                                      const scaleW = pageContentW / laidOutCanvasW;
+                                      const scaleH = pageContentH / laidOutCanvasH;
+                                      const scale = Math.min(scaleW, scaleH);
+                                      if (scale > 1) {
+                                        return `↑ ${scale.toFixed(2)}×`;
+                                      } else {
+                                        return `↓ ${scale.toFixed(2)}×`;
+                                      }
+                                    })()}
+                                  </div>
+                                </div>
+                              </div>
+                              
+                              <hr className="border-blue-200" />
+                              
+                              {/* Aspect Ratio Comparison */}
+                              <div className="space-y-2">
+                                <div className="font-semibold text-blue-900">Aspect Ratio Comparison</div>
+                                
+                                <div className="space-y-1.5">
+                                  <div className="flex items-center justify-between">
+                                    <span className="text-blue-700">Source</span>
+                                    <div className="flex items-center gap-2">
+                                      <span className="font-mono text-blue-900">{formatRatio(sourceRatio)}</span>
+                                      <span className="text-[10px] uppercase text-blue-600">{getRatioLabel(sourceRatio)}</span>
+                                    </div>
+                                  </div>
+                                  
+                                  <div className="flex items-center justify-between">
+                                    <span className="text-blue-700">Laid-Out</span>
+                                    <div className="flex items-center gap-2">
+                                      <span className="font-mono text-blue-900">{formatRatio(laidOutRatio)}</span>
+                                      <span className="text-[10px] uppercase text-blue-600">{getRatioLabel(laidOutRatio)}</span>
+                                    </div>
+                                  </div>
+                                  
+                                  {laidOutVsSource.pct > 0.1 && (
+                                    <div className="text-[10px] text-orange-700 bg-orange-50 border border-orange-200 rounded px-2 py-1">
+                                      ⚠️ Source was cropped by {laidOutVsSource.pct.toFixed(1)}% during image layout
+                                    </div>
+                                  )}
+                                  
+                                  <div className="flex items-center justify-between">
+                                    <span className="text-blue-700">Page Content</span>
+                                    <div className="flex items-center gap-2">
+                                      <span className="font-mono text-blue-900">{formatRatio(pageRatio)}</span>
+                                      <span className="text-[10px] uppercase text-blue-600">{getRatioLabel(pageRatio)}</span>
+                                    </div>
+                                  </div>
+                                  
+                                  {pageVsLaidOut.pct > 0.1 && (
+                                    <div className="text-[10px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1">
+                                      ℹ️ Laid-out image will be {pageVsLaidOut.pct.toFixed(1)}% different ratio on page (letterboxing/cropping may occur)
+                                    </div>
+                                  )}
+                                  
+                                  {laidOutVsSource.pct <= 0.1 && pageVsLaidOut.pct <= 0.1 && (
+                                    <div className="text-[10px] text-green-700 bg-green-50 border border-green-200 rounded px-2 py-1">
+                                      ✓ Aspect ratios match well - minimal distortion expected
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })()}
+
+                        {/* Preview Canvas */}
+                        <div className="flex items-center justify-center bg-gray-50 border border-gray-200 rounded p-2">
+                          {(() => {
+                            const previewImage = templatePreviewImageId 
+                              ? laidOutImages.find((i) => i.id === templatePreviewImageId) 
+                              : null;
+                            const previewAsset = previewImage ? assetMap.get(previewImage.asset_id) : null;
+                            const previewAssetWithUrl = resolveAssetWithUrl(previewAsset);
+                            const previewLayoutResult = previewImage?.result?.result ?? null;
+                            return (
+                              <PageLayoutPreview
+                                asset={templatePreviewImageId ? previewAssetWithUrl : null}
+                                settings={templatePreviewSettings}
+                                layoutResult={previewLayoutResult}
+                                maxSizePx={520}
+                                minHeightPx={320}
+                                className="border-0 shadow-none bg-transparent p-0"
+                              />
+                            );
+                          })()}
+                        </div>
+                        
+                        <p className="text-[11px] text-gray-500 text-center md:text-left">
+                          {templatePreviewImageId 
+                            ? 'Preview updates instantly as you adjust template settings above.'
+                            : 'Showing page structure only (no image). Select a laid-out image to see placement.'}
+                        </p>
+                        
+                        {/* Server Computation Results */}
+                        {templatePreviewComputation && (
+                          <details className="bg-gray-900 text-green-200 rounded-lg overflow-hidden">
+                            <summary className="cursor-pointer px-3 py-2 text-xs font-semibold hover:bg-gray-800 transition-colors">
+                              🖥️ Server Computation Data (click to expand)
+                            </summary>
+                            <div className="p-3 space-y-2 text-[11px] font-mono border-t border-gray-700">
+                              <div>
+                                <div className="text-green-400 font-semibold mb-1">Page Dimensions</div>
+                                <div className="pl-2">
+                                  <div>Width: {templatePreviewComputation.page?.width_px ?? '?'} px ({templatePreviewComputation.page?.width_in ?? '?'}")</div>
+                                  <div>Height: {templatePreviewComputation.page?.height_px ?? '?'} px ({templatePreviewComputation.page?.height_in ?? '?'}")</div>
+                                  <div>DPI: {templatePreviewComputation.page?.dpi ?? '?'}</div>
+                                </div>
+                              </div>
+                              <div>
+                                <div className="text-green-400 font-semibold mb-1">Margins (px)</div>
+                                <div className="pl-2">
+                                  <div>Top: {templatePreviewComputation.margins?.top_px ?? '?'} | Right: {templatePreviewComputation.margins?.right_px ?? '?'}</div>
+                                  <div>Bottom: {templatePreviewComputation.margins?.bottom_px ?? '?'} | Left: {templatePreviewComputation.margins?.left_px ?? '?'}</div>
+                                </div>
+                              </div>
+                              <div>
+                                <div className="text-green-400 font-semibold mb-1">Content Area</div>
+                                <div className="pl-2">
+                                  <div>X: {templatePreviewComputation.content_rect?.x ?? '?'} px</div>
+                                  <div>Y: {templatePreviewComputation.content_rect?.y ?? '?'} px</div>
+                                  <div>Width: {templatePreviewComputation.content_rect?.w ?? '?'} px</div>
+                                  <div>Height: {templatePreviewComputation.content_rect?.h ?? '?'} px</div>
+                                </div>
+                              </div>
+                              {templatePreviewComputation.layout_result && (
+                                <div>
+                                  <div className="text-green-400 font-semibold mb-1">Layout Result</div>
+                                  <pre className="pl-2 text-[10px] overflow-x-auto max-h-32 overflow-y-auto">
+{JSON.stringify(templatePreviewComputation.layout_result, null, 2)}
+                                  </pre>
+                                </div>
+                              )}
+                              <details className="border-t border-gray-700 pt-2">
+                                <summary className="cursor-pointer text-green-400 font-semibold hover:text-green-300">
+                                  Full Raw Response
+                                </summary>
+                                <pre className="mt-2 text-[10px] overflow-x-auto max-h-48 overflow-y-auto">
+{JSON.stringify(templatePreviewComputation, null, 2)}
+                                </pre>
+                              </details>
+                            </div>
+                          </details>
+                        )}
+                        
+                        {/* Template Summary */}
+                        <div className="bg-white border border-gray-200 rounded-lg p-3 text-xs text-gray-600 space-y-1">
+                          <div className="flex justify-between">
+                            <span>Page Size</span>
+                            <span className="font-medium text-gray-900">
+                              {pageWidth}" × {pageHeight}" @ {dpi} DPI
+                            </span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span>Content Area</span>
+                            <span className="font-medium text-gray-900">
+                              {(() => {
+                                const cw = pageWidth - (uniformMargins ? marginAll * 2 : marginLeft + marginRight);
+                                const ch = pageHeight - (uniformMargins ? marginAll * 2 : marginTop + marginBottom);
+                                return `${cw.toFixed(2)}" × ${ch.toFixed(2)}" (${Math.round(cw * dpi)} × ${Math.round(ch * dpi)} px)`;
+                              })()}
+                            </span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span>Positioning</span>
+                            <span className="font-medium text-gray-900 capitalize">{positioningMode}</span>
+                          </div>
+                          {isSpread && (
+                            <div className="flex justify-between">
+                              <span>Spread Mode</span>
+                              <span className="font-medium text-gray-900">Yes • Gutter {gutterWidth}"</span>
+                            </div>
+                          )}
+                          {borderEnabled && (
+                            <div className="flex justify-between">
+                              <span>Border</span>
+                              <span className="font-medium text-gray-900 capitalize">{borderType}</span>
+                            </div>
+                          )}
+                        </div>
+                      </>
+                    ) : (
+                      <div className="border-2 border-gray-300 rounded-lg p-6 bg-gray-50 min-h-[500px] flex flex-col items-center justify-center">
+                        <div className="text-center text-gray-400">
+                          <div className="text-6xl mb-4">📄</div>
+                          <p className="text-sm mb-2">
+                            Select a laid-out image above to preview this page template
+                          </p>
+                          <div className="mt-4 text-xs text-gray-500 max-w-xs">
+                            The preview shows how your page template will render laid-out images with margins and positioning
+                          </div>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
               </form>
