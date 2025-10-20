@@ -2,6 +2,12 @@
 
 This guide captures the repeatable workflow for exercising the Go-based CLI after changes. Follow it whenever you touch CLI verbs, backend routes, or data flows so the next developer can quickly validate behaviour.
 
+**Last Updated:** 2025-10-20  
+**Recent Changes:**
+- Added user_scale override tests (fixed scaling algorithm)
+- Updated validation script to use new `imagelayout.Render()` function
+- Image layout rendering now separate from page layout (no white space margins)
+
 ---
 
 ## 1. Environment Checklist
@@ -65,6 +71,23 @@ These exercise `cmd/zine-layout/cmds/imagelayout/compute.go`.
      --focus-target-x 0.3 --focus-target-y 0.6
    ```
    Confirm `trace.steps` contains `focus_applied: true`.
+
+4. **User scale overrides** *(Updated 2025-10-20 - tests the fixed scaling algorithm)*  
+   ```bash
+   go run ./cmd/zine-layout imagelayout compute \
+     --source-width 3000 --source-height 2000 \
+     --paper-width-in 8.5 --paper-height-in 11 --dpi 300 \
+     --crop-to-fill \
+     --user-scale 1.5 \
+     --position-x 0.0 --position-y 0.0
+   ```
+   Verify that `user_scale > 1` causes the image to scale from center. Position values control which part of the enlarged image is visible.
+
+5. **Validation script** *(Comprehensive test suite)*  
+   ```bash
+   go run ./scripts/imagelayout_validation/main.go
+   ```
+   Generates HTML report at `ttmp/YYYY-MM-DD/imagelayout-validation/index.html` with visual renders for all scenarios including scale overrides.
 
 ---
 

@@ -23,8 +23,6 @@ import (
 
 	_ "embed"
 
-	xdraw "golang.org/x/image/draw"
-
 	"github.com/go-go-golems/zine-layout/pkg/imagelayout"
 	"github.com/go-go-golems/zine-layout/pkg/imagelayout/engine"
 	assetlib "github.com/go-go-golems/zine-layout/scripts/internal/assets"
@@ -128,6 +126,34 @@ func main() {
 				"--user-scale", "1.2",
 				"--position-x", "0.1",
 				"--position-y", "-0.15",
+			},
+		},
+		{
+			ID:          "page-scale-up",
+			Name:        "Page / Scale Up from Center",
+			Description: "Page mode with scale > 1 to test center scaling and crop positioning.",
+			Args: []string{
+				"--paper-width-in", "8.5",
+				"--paper-height-in", "11",
+				"--dpi", "300",
+				"--crop-to-fill",
+				"--user-scale", "1.5",
+				"--position-x", "0.0",
+				"--position-y", "0.0",
+			},
+		},
+		{
+			ID:          "page-scale-position",
+			Name:        "Page / Scale + Position",
+			Description: "Scale up with non-zero position to test crop area selection.",
+			Args: []string{
+				"--paper-width-in", "8.5",
+				"--paper-height-in", "11",
+				"--dpi", "300",
+				"--crop-to-fill",
+				"--user-scale", "1.3",
+				"--position-x", "-0.5",
+				"--position-y", "0.5",
 			},
 		},
 		{
@@ -517,35 +543,19 @@ func validateComputation(comp imagelayout.Computation, inputs engine.Inputs) val
 }
 
 func renderOutputs(root, scenarioID, sizeID string, src image.Image, comp imagelayout.Computation, inputs engine.Inputs) (string, string, int, int, int, int, error) {
-	canvasW := int(math.Round(inputs.CanvasW))
-	canvasH := int(math.Round(inputs.CanvasH))
-	if canvasW <= 0 {
-		canvasW = int(math.Round(comp.Result.CanvasRect.W + comp.Result.CanvasRect.X))
+	// Use the new imagelayout.Render() function for consistency with the service layer
+	ctx := imagelayout.RenderContext{
+		Source:         src,
+		Result:         comp.Result,
+		ThumbnailMaxPx: 512,
 	}
-	if canvasH <= 0 {
-		canvasH = int(math.Round(comp.Result.CanvasRect.H + comp.Result.CanvasRect.Y))
+	
+	renderResult, err := imagelayout.Render(ctx)
+	if err != nil {
+		return "", "", 0, 0, 0, 0, fmt.Errorf("render layout: %w", err)
 	}
-	if canvasW <= 0 {
-		canvasW = src.Bounds().Dx()
-	}
-	if canvasH <= 0 {
-		canvasH = src.Bounds().Dy()
-	}
-
-	canvas := image.NewRGBA(image.Rect(0, 0, canvasW, canvasH))
-	draw.Draw(canvas, canvas.Bounds(), &image.Uniform{C: color.RGBA{235, 235, 240, 255}}, image.Point{}, draw.Src)
-
-	// Highlight printable/content area
-	contentRect := rectToImageRect(comp.Result.CanvasRect)
-	draw.Draw(canvas, contentRect.Intersect(canvas.Bounds()), &image.Uniform{C: color.White}, image.Point{}, draw.Src)
-
-	cropped := cropImage(src, comp.Result.SourceRect)
-	targetRect := rectToImageRect(comp.Result.TargetRect)
-	targetRect = targetRect.Intersect(canvas.Bounds())
-	if targetRect.Empty() {
-		return "", "", 0, 0, 0, 0, fmt.Errorf("target rect empty after clipping")
-	}
-	xdraw.CatmullRom.Scale(canvas, targetRect, cropped, cropped.Bounds(), draw.Over, nil)
+	
+	canvas := renderResult.Full
 
 	renderPath := filepath.Join(root, "renders", fmt.Sprintf("%s_%s.png", scenarioID, sizeID))
 	if err := savePNG(renderPath, canvas); err != nil {

@@ -1615,15 +1615,15 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
                 >
                   <CardBody className="space-y-3">
                     {/* Preview */}
-                    <div className="relative aspect-[4/3] bg-gray-100 rounded overflow-hidden flex items-center justify-center border border-gray-200">
+                    <div className="relative bg-gray-100 rounded overflow-hidden flex items-center justify-center border border-gray-200 min-h-[200px] max-h-[400px]">
                       {previewRenderMode === 'client' ? (
                         computation && assetWithUrl ? (
                           <ImageLayoutViewportPreview
                             asset={assetWithUrl}
                             computation={computation}
-                            maxSizePx={320}
+                            maxSizePx={400}
                             minHeightPx={0}
-                            className="bg-transparent border-0 shadow-none p-0"
+                            className="bg-transparent border-0 shadow-none p-0 w-full"
                           />
                         ) : (
                           <div className="text-gray-400 text-center text-xs space-y-1 p-4">
@@ -1637,7 +1637,7 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
                             key={`${image.id}-${laidOutPreviewState[image.id]?.version ?? ''}`}
                             src={getLaidOutImagePreviewUrl(image.id)}
                             alt={asset?.filename ?? 'Laid out image'}
-                            className="w-full h-full object-contain border border-gray-300"
+                            className="max-w-full max-h-full object-contain"
                             onLoad={() =>
                               setLaidOutPreviewState((prev) => {
                                 const next = {

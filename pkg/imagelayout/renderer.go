@@ -46,8 +46,8 @@ func Render(ctx RenderContext) (*RenderResult, error) {
 	canvas := image.NewRGBA(image.Rect(0, 0, canvasW, canvasH))
 
 	// Crop source to SourceRect
-	src := cropToRect(ctx.Source, ctx.Result.SourceRect)
-	srcBounds := src.Bounds()
+	croppedSrc := cropToRect(ctx.Source, ctx.Result.SourceRect)
+	croppedBounds := croppedSrc.Bounds()
 
 	// Target rect specifies where to place the cropped source
 	// TargetRect is relative to CanvasRect origin (MarginLeft, MarginTop in page mode)
@@ -57,12 +57,48 @@ func Render(ctx RenderContext) (*RenderResult, error) {
 	targetW := int(ctx.Result.TargetRect.W + 0.5)
 	targetH := int(ctx.Result.TargetRect.H + 0.5)
 
-	dstRect := image.Rect(targetX, targetY, targetX+targetW, targetY+targetH)
-	dstRect = dstRect.Intersect(canvas.Bounds())
+	// Full target rectangle (may extend outside canvas)
+	fullTargetRect := image.Rect(targetX, targetY, targetX+targetW, targetY+targetH)
+	
+	// Visible portion of target rect (intersected with canvas)
+	visibleTargetRect := fullTargetRect.Intersect(canvas.Bounds())
 
-	if !dstRect.Empty() {
-		// Scale the cropped source into the target rectangle
-		xdraw.CatmullRom.Scale(canvas, dstRect, src, srcBounds, draw.Src, nil)
+	if !visibleTargetRect.Empty() {
+		// When target extends outside canvas (user_scale > 1), we need to calculate
+		// which portion of the cropped source corresponds to the visible area
+		
+		// If target fits entirely within canvas, use the whole cropped source
+		if fullTargetRect.Eq(visibleTargetRect) {
+			xdraw.CatmullRom.Scale(canvas, visibleTargetRect, croppedSrc, croppedBounds, draw.Src, nil)
+		} else {
+			// Calculate which portion of source to draw
+			// The visible rect is a sub-rectangle of the full target rect
+			// We need the corresponding sub-rectangle of the source
+			
+			scaleX := float64(croppedBounds.Dx()) / float64(targetW)
+			scaleY := float64(croppedBounds.Dy()) / float64(targetH)
+			
+			// Offset from fullTarget origin to visibleTarget origin
+			offsetX := visibleTargetRect.Min.X - fullTargetRect.Min.X
+			offsetY := visibleTargetRect.Min.Y - fullTargetRect.Min.Y
+			
+			// Map to source coordinates
+			srcX := int(float64(offsetX)*scaleX + 0.5)
+			srcY := int(float64(offsetY)*scaleY + 0.5)
+			srcW := int(float64(visibleTargetRect.Dx())*scaleX + 0.5)
+			srcH := int(float64(visibleTargetRect.Dy())*scaleY + 0.5)
+			
+			srcSubRect := image.Rect(
+				croppedBounds.Min.X+srcX,
+				croppedBounds.Min.Y+srcY,
+				croppedBounds.Min.X+srcX+srcW,
+				croppedBounds.Min.Y+srcY+srcH,
+			).Intersect(croppedBounds)
+			
+			if !srcSubRect.Empty() {
+				xdraw.CatmullRom.Scale(canvas, visibleTargetRect, croppedSrc, srcSubRect, draw.Src, nil)
+			}
+		}
 	}
 
 	// Generate thumbnail
