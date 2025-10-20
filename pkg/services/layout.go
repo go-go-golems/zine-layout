@@ -14,8 +14,6 @@ import (
 
 	"github.com/go-go-golems/zine-layout/pkg/imagelayout"
 	"github.com/go-go-golems/zine-layout/pkg/imagelayout/engine"
-	"github.com/go-go-golems/zine-layout/pkg/pagelayout"
-	"github.com/go-go-golems/zine-layout/pkg/pagelayout/renderer"
 	"github.com/go-go-golems/zine-layout/pkg/repo"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
@@ -250,9 +248,16 @@ func (s *LayoutService) DeleteTemplate(templateID string) error {
 	return nil
 }
 
-// RenderPreview renders a laid-out image into page space and returns the page render result.
-// The preview honours the computed viewport geometry, including crop and target placement.
-func (s *LayoutService) RenderPreview(imageID string) (*renderer.PageRenderResult, error) {
+// ImageLayoutRenderResult contains the rendered laid-out image and variants.
+type ImageLayoutRenderResult struct {
+	Full      *image.RGBA
+	Thumbnail image.Image
+}
+
+// RenderPreview renders a laid-out image using the imagelayout renderer.
+// The output is just the cropped/scaled image with no page margins or white space.
+// Margins in the template define the output canvas size (content area), not white space.
+func (s *LayoutService) RenderPreview(imageID string) (*ImageLayoutRenderResult, error) {
 	if s == nil || s.repos == nil {
 		return nil, fmt.Errorf("layout service not initialized")
 	}
@@ -281,39 +286,6 @@ func (s *LayoutService) RenderPreview(imageID string) (*renderer.PageRenderResul
 		return nil, fmt.Errorf("decode computation: %w", err)
 	}
 
-	if computation.Settings.DPI <= 0 {
-		return nil, fmt.Errorf("invalid DPI %f for laid-out image %s", computation.Settings.DPI, imageID)
-	}
-
-	meta := imagelayout.ImageMeta{Width: asset.Width, Height: asset.Height}
-	inputs, err := engine.InputsFromSettings(computation.Settings, meta)
-	if err != nil {
-		return nil, fmt.Errorf("recompute inputs: %w", err)
-	}
-
-	pageWidthIn := inputs.CanvasW / computation.Settings.DPI
-	pageHeightIn := inputs.CanvasH / computation.Settings.DPI
-
-	marginTopIn := inputs.MarginTopPx / computation.Settings.DPI
-	marginRightIn := inputs.MarginRightPx / computation.Settings.DPI
-	marginBottomIn := inputs.MarginBottomPx / computation.Settings.DPI
-	marginLeftIn := inputs.MarginLeftPx / computation.Settings.DPI
-
-	pageSettings := pagelayout.PageLayoutSettings{
-		PageWidthIn:     pageWidthIn,
-		PageHeightIn:    pageHeightIn,
-		DPI:             computation.Settings.DPI,
-		MarginTopIn:     marginTopIn,
-		MarginRightIn:   marginRightIn,
-		MarginBottomIn:  marginBottomIn,
-		MarginLeftIn:    marginLeftIn,
-		PositioningMode: "snap",
-		AnchorPreset:    computation.Settings.AnchorPreset,
-	}
-	if err := pageSettings.Canonicalize(); err != nil {
-		return nil, fmt.Errorf("invalid derived page settings: %w", err)
-	}
-
 	absPath := filepath.Join(s.dataRoot, filepath.FromSlash(asset.RelPath))
 	f, err := os.Open(absPath)
 	if err != nil {
@@ -325,10 +297,9 @@ func (s *LayoutService) RenderPreview(imageID string) (*renderer.PageRenderResul
 		return nil, fmt.Errorf("decode image: %w", err)
 	}
 
-	ctx := renderer.RenderContext{
-		Settings:       pageSettings,
+	ctx := imagelayout.RenderContext{
 		Source:         srcImg,
-		LayoutResult:   &computation.Result,
+		Result:         computation.Result,
 		ThumbnailMaxPx: 512,
 	}
 	log.Debug().
@@ -336,20 +307,19 @@ func (s *LayoutService) RenderPreview(imageID string) (*renderer.PageRenderResul
 		Str("action", "render_preview").
 		Str("image_id", imageID).
 		Str("asset_id", asset.ID).
-		Dict("page", zerolog.Dict().
-			Float64("width_in", pageWidthIn).
-			Float64("height_in", pageHeightIn).
-			Float64("dpi", computation.Settings.DPI)).
 		Interface("canvas_rect", computation.Result.CanvasRect).
 		Interface("target_rect", computation.Result.TargetRect).
 		Interface("source_rect", computation.Result.SourceRect).
-		Msg("render preview geometry")
+		Msg("render imagelayout preview (no page margins)")
 
-	result, err := renderer.RenderPage(ctx)
+	result, err := imagelayout.Render(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("render preview: %w", err)
 	}
-	return result, nil
+	return &ImageLayoutRenderResult{
+		Full:      result.Full,
+		Thumbnail: result.Thumbnail,
+	}, nil
 }
 
 // mergeTemplateSettings applies override JSON onto base template settings and returns canonical override JSON.

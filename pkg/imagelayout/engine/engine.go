@@ -429,10 +429,18 @@ func positionOffsets(units string, px, py float64, targetW, targetH, dstW, dstH 
 	if units == "px" {
 		return px, py
 	}
+	// Calculate the overflow/free space (can be negative if image is larger than target)
 	freeX := targetW - dstW
 	freeY := targetH - dstH
-	tx := (clampFloat(px, -1, 1) * freeX) / 2
-	ty := (clampFloat(py, -1, 1) * freeY) / 2
+	
+	// For normalized coordinates [-1, +1]:
+	// -1 = align to top/left (or show top/left portion if overflow)
+	//  0 = center (show center portion)
+	// +1 = align to bottom/right (or show bottom/right portion if overflow)
+	// Formula: offset = (position + 1) * freeSpace / 2
+	// This works for both contain (freeSpace > 0) and cover (freeSpace < 0) modes
+	tx := (clampFloat(px, -1, 1) + 1) * freeX / 2
+	ty := (clampFloat(py, -1, 1) + 1) * freeY / 2
 	return tx, ty
 }
 

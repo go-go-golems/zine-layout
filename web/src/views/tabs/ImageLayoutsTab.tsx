@@ -1711,7 +1711,7 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
                       </p>
                     </div>
 
-                    <div className="flex space-x-2">
+                    <div className="flex flex-wrap gap-2">
                       <Button
                         size="sm"
                         variant="secondary"
@@ -1721,6 +1721,43 @@ export const ImageLayoutsTab: React.FC<ImageLayoutsTabProps> = ({ projectId }) =
                         }}
                       >
                         Edit
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const url = getLaidOutImagePreviewUrl(image.id, 'full');
+                          window.open(url, '_blank');
+                        }}
+                      >
+                        View
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        onClick={async (e) => {
+                          e.stopPropagation();
+                          try {
+                            const url = getLaidOutImagePreviewUrl(image.id, 'full');
+                            const response = await fetch(url);
+                            if (!response.ok) throw new Error('Failed to download image');
+                            const blob = await response.blob();
+                            const downloadUrl = window.URL.createObjectURL(blob);
+                            const a = document.createElement('a');
+                            a.href = downloadUrl;
+                            a.download = `${asset?.filename ?? 'laid-out-image'}-${template?.name ?? 'layout'}.png`;
+                            document.body.appendChild(a);
+                            a.click();
+                            document.body.removeChild(a);
+                            window.URL.revokeObjectURL(downloadUrl);
+                          } catch (err) {
+                            console.error('Download failed', err);
+                            alert('Failed to download image. Please try again.');
+                          }
+                        }}
+                      >
+                        Download
                       </Button>
                       <Button
                         size="sm"

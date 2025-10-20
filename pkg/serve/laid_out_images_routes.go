@@ -243,15 +243,13 @@ func (s *Server) handleLaidOutImagePreview(w http.ResponseWriter, r *http.Reques
 
 	var img image.Image
 	switch variant {
-	case "full":
+	case "full", "combined":
 		img = result.Full
+	case "thumbnail":
+		img = result.Thumbnail
 	default:
-		if v, ok := result.Variants[variant]; ok {
-			img = v
-		}
-		if img == nil && variant == "combined" {
-			img = result.Full
-		}
+		// For compatibility with old page-layout variants, default to full
+		img = result.Full
 	}
 
 	if img == nil {
