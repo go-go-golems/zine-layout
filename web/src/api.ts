@@ -703,6 +703,27 @@ export const api = createApi({
           h: number;
         };
         layout_result?: Record<string, unknown>;
+        spread?: {
+          center_x: number;
+          gutter_width_px: number;
+          overlap_px: number;
+          left_page: {
+            source_x: number;
+            source_y: number;
+            source_w: number;
+            source_h: number;
+            dest_w: number;
+            dest_h: number;
+          };
+          right_page: {
+            source_x: number;
+            source_y: number;
+            source_w: number;
+            source_h: number;
+            dest_w: number;
+            dest_h: number;
+          };
+        };
       },
       {
         settings: Record<string, unknown>;

@@ -30,6 +30,7 @@ interface PageLayoutPreviewProps {
   maxSizePx?: number;
   minHeightPx?: number;
   isComputing?: boolean;
+  onCanvasReady?: (canvas: HTMLCanvasElement | null) => void;
 }
 
 type ImageState =
@@ -58,6 +59,7 @@ export const PageLayoutPreview: React.FC<PageLayoutPreviewProps> = ({
   maxSizePx = 540,
   minHeightPx = 320,
   isComputing = false,
+  onCanvasReady,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [imageState, setImageState] = useState<ImageState>({ status: 'idle' });
@@ -183,16 +185,16 @@ export const PageLayoutPreview: React.FC<PageLayoutPreviewProps> = ({
     ctx.strokeRect(contentRect.x + 0.5, contentRect.y + 0.5, Math.max(0, contentRect.w - 1), Math.max(0, contentRect.h - 1));
     ctx.restore();
 
-    // Spread center line
+    // Spread center line indicator (subtle, just shows it's a spread)
     if (settings?.isSpread) {
-      const centerX = Math.round(pageWidthPx / 2);
+      const centerX = pageWidthPx / 2;
       ctx.save();
-      ctx.setLineDash([4, 4]);
-      ctx.strokeStyle = '#9ca3af';
+      ctx.strokeStyle = '#d1d5db';
       ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
       ctx.beginPath();
-      ctx.moveTo(centerX + 0.5, marginTop);
-      ctx.lineTo(centerX + 0.5, pageHeightPx - marginBottom);
+      ctx.moveTo(centerX, marginTop);
+      ctx.lineTo(centerX, pageHeightPx - marginBottom);
       ctx.stroke();
       ctx.restore();
     }
@@ -295,17 +297,21 @@ export const PageLayoutPreview: React.FC<PageLayoutPreviewProps> = ({
       ctx.restore();
     }
 
-    // Draw content area boundary (red) - LAST, always on top to show placement zone
+    // Draw content area boundary (red fill + border) - LAST, always on top to show placement zone
     ctx.save();
+    // Semi-transparent red fill
+    ctx.fillStyle = 'rgba(239, 68, 68, 0.08)'; // red-500 with 8% opacity
+    ctx.fillRect(contentRect.x, contentRect.y, contentRect.w, contentRect.h);
+    
+    // Solid red border on top
     ctx.strokeStyle = '#ef4444'; // red-500
-    ctx.lineWidth = 3; // Thicker for visibility
+    ctx.lineWidth = 3;
     ctx.setLineDash([]);
-    ctx.globalAlpha = 1.0; // Full opacity
     ctx.strokeRect(
-      contentRect.x + 0.5,
-      contentRect.y + 0.5,
-      contentRect.w - 1,
-      contentRect.h - 1
+      contentRect.x + 1.5,
+      contentRect.y + 1.5,
+      contentRect.w - 3,
+      contentRect.h - 3
     );
     ctx.restore();
 
@@ -318,6 +324,13 @@ export const PageLayoutPreview: React.FC<PageLayoutPreviewProps> = ({
       positioningMode: settings?.positioningMode,
     });
   }, [asset?.id, geometry, imageState, layoutResult, settings]);
+
+  // Notify parent when canvas is ready or updated (after rendering)
+  useEffect(() => {
+    if (onCanvasReady && canvasRef.current) {
+      onCanvasReady(canvasRef.current);
+    }
+  }, [onCanvasReady, geometry, imageState]);
 
   const combinedClassName = [baseClasses, className].filter(Boolean).join(' ');
   const containerStyle: React.CSSProperties = {

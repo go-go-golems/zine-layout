@@ -458,6 +458,58 @@ func (s *Server) handlePageLayoutCompute(w http.ResponseWriter, r *http.Request)
 		"layout_result": layoutResult,
 	}
 
+	// Add spread split geometry if this is a spread template
+	if settings.IsSpread {
+		w := settings.PixelWidth()
+		h := settings.PixelHeight()
+		g := settings.InchesToPixels(settings.GutterWidthIn)
+		overlap := settings.InchesToPixels(settings.GutterOverlapIn)
+		center := w / 2
+		
+		// Without overlap: left ends at (center - g/2), right starts at (center + g/2)
+		// With overlap: each page extends by overlap amount into the gutter
+		leftEnd := center - g/2 + overlap
+		if leftEnd < 0 {
+			leftEnd = center
+		}
+		if leftEnd > w {
+			leftEnd = w
+		}
+		
+		rightStart := center + g/2 - overlap
+		if rightStart < 0 {
+			rightStart = 0
+		}
+		if rightStart > w {
+			rightStart = center
+		}
+		
+		leftW := leftEnd
+		rightW := w - rightStart
+		
+		response["spread"] = map[string]any{
+			"center_x": center,
+			"gutter_width_px": g,
+			"overlap_px": overlap,
+			"left_page": map[string]any{
+				"source_x": 0,
+				"source_y": 0,
+				"source_w": leftEnd,
+				"source_h": h,
+				"dest_w":   leftW,
+				"dest_h":   h,
+			},
+			"right_page": map[string]any{
+				"source_x": rightStart,
+				"source_y": 0,
+				"source_w": rightW,
+				"source_h": h,
+				"dest_w":   rightW,
+				"dest_h":   h,
+			},
+		}
+	}
+
 	log.Info().
 		Str("component", "http").
 		Str("route", "page_layout_compute").

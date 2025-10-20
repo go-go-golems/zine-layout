@@ -23,6 +23,7 @@ import {
   type Asset,
 } from '../../api';
 import { PageLayoutPreview, type PageLayoutResolvedSettings } from '../../components/PageLayoutPreview';
+import { PageSpreadSplitPreview } from '../../components/PageSpreadSplitPreview';
 
 interface PageLayoutsTabProps {
   projectId: string;
@@ -249,6 +250,7 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
   const [templatePreviewImageId, setTemplatePreviewImageId] = useState<string>('');
   const [templatePreviewComputation, setTemplatePreviewComputation] = useState<Record<string, unknown> | null>(null);
   const [isComputingPreview, setIsComputingPreview] = useState(false);
+  const [templatePreviewFullCanvas, setTemplatePreviewFullCanvas] = useState<HTMLCanvasElement | null>(null);
   // Template form state
   const [templateName, setTemplateName] = useState('');
   const [templateDescription, setTemplateDescription] = useState('');
@@ -1424,26 +1426,125 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
                         })()}
 
                         {/* Preview Canvas */}
-                        <div className="flex items-center justify-center bg-gray-50 border border-gray-200 rounded p-2">
-                          {(() => {
-                            const previewImage = templatePreviewImageId 
-                              ? laidOutImages.find((i) => i.id === templatePreviewImageId) 
-                              : null;
-                            const previewAsset = previewImage ? assetMap.get(previewImage.asset_id) : null;
-                            const previewAssetWithUrl = resolveAssetWithUrl(previewAsset);
-                            const previewLayoutResult = previewImage?.result?.result ?? null;
-                            return (
-                              <PageLayoutPreview
-                                asset={templatePreviewImageId ? previewAssetWithUrl : null}
-                                settings={templatePreviewSettings}
-                                layoutResult={previewLayoutResult}
-                                maxSizePx={520}
-                                minHeightPx={320}
-                                className="border-0 shadow-none bg-transparent p-0"
-                              />
-                            );
-                          })()}
-                        </div>
+                        {isSpread ? (
+                          <>
+                            {/* Full Spread Preview */}
+                            <div className="space-y-2">
+                              <div className="text-xs font-semibold text-gray-700 uppercase tracking-wide">
+                                📖 Full Spread
+                              </div>
+                              <div className="flex items-center justify-center bg-gray-50 border border-gray-200 rounded p-2">
+                                {(() => {
+                                  const previewImage = templatePreviewImageId 
+                                    ? laidOutImages.find((i) => i.id === templatePreviewImageId) 
+                                    : null;
+                                  const previewAsset = previewImage ? assetMap.get(previewImage.asset_id) : null;
+                                  const previewAssetWithUrl = resolveAssetWithUrl(previewAsset);
+                                  const previewLayoutResult = previewImage?.result?.result ?? null;
+                                  return (
+                                    <PageLayoutPreview
+                                      asset={templatePreviewImageId ? previewAssetWithUrl : null}
+                                      settings={templatePreviewSettings}
+                                      layoutResult={previewLayoutResult}
+                                      maxSizePx={520}
+                                      minHeightPx={240}
+                                      className="border-0 shadow-none bg-transparent p-0"
+                                      onCanvasReady={setTemplatePreviewFullCanvas}
+                                    />
+                                  );
+                                })()}
+                              </div>
+                            </div>
+
+                            {/* Left & Right Page Client Previews */}
+                            {templatePreviewComputation?.spread && templatePreviewFullCanvas && templatePreviewSettings && (
+                              <div className="grid grid-cols-2 gap-4">
+                                <div className="space-y-2">
+                                  <div className="text-xs font-semibold text-gray-700 uppercase tracking-wide">
+                                    📄 Left Page
+                                  </div>
+                                  <div className="flex items-center justify-center bg-gray-50 border border-gray-200 rounded p-2">
+                                    <PageSpreadSplitPreview
+                                      fullPageCanvas={templatePreviewFullCanvas}
+                                      spreadGeometry={templatePreviewComputation.spread as any}
+                                      side="left"
+                                      settings={templatePreviewSettings}
+                                      maxSizePx={280}
+                                      className="border-0 shadow-none bg-transparent p-0"
+                                    />
+                                  </div>
+                                </div>
+
+                                <div className="space-y-2">
+                                  <div className="text-xs font-semibold text-gray-700 uppercase tracking-wide">
+                                    📄 Right Page
+                                  </div>
+                                  <div className="flex items-center justify-center bg-gray-50 border border-gray-200 rounded p-2">
+                                    <PageSpreadSplitPreview
+                                      fullPageCanvas={templatePreviewFullCanvas}
+                                      spreadGeometry={templatePreviewComputation.spread as any}
+                                      side="right"
+                                      settings={templatePreviewSettings}
+                                      maxSizePx={280}
+                                      className="border-0 shadow-none bg-transparent p-0"
+                                    />
+                                  </div>
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Spread Info */}
+                            <div className="bg-purple-50 border border-purple-200 rounded-lg p-3 text-xs space-y-2">
+                              <div className="font-semibold text-purple-900">📖 Spread Split Calculation</div>
+                              <div className="text-purple-800 space-y-1">
+                                <div>• Full spread: {pageWidth}" × {pageHeight}" ({Math.round(pageWidth * dpi)} × {Math.round(pageHeight * dpi)} px)</div>
+                                <div>• Gutter: {gutterWidth}" ({Math.round(gutterWidth * dpi)} px) at center</div>
+                                {gutterOverlap > 0 && (
+                                  <div>• Overlap: {gutterOverlap}" ({Math.round(gutterOverlap * dpi)} px) into gutter</div>
+                                )}
+                                {templatePreviewComputation?.spread && (
+                                  <>
+                                    <div className="border-t border-purple-300 mt-2 pt-2">
+                                      <div className="font-semibold text-purple-900 mb-1">Split Page Sizes (with overlap):</div>
+                                      <div>• Left: {(templatePreviewComputation.spread as any).left_page.dest_w} × {(templatePreviewComputation.spread as any).left_page.dest_h} px</div>
+                                      <div>• Right: {(templatePreviewComputation.spread as any).right_page.dest_w} × {(templatePreviewComputation.spread as any).right_page.dest_h} px</div>
+                                      {(templatePreviewComputation.spread as any).overlap_px > 0 && (
+                                        <div className="text-[10px] text-purple-700 mt-1">
+                                          Each page extends {(templatePreviewComputation.spread as any).overlap_px}px into the gutter area
+                                        </div>
+                                      )}
+                                    </div>
+                                  </>
+                                )}
+                                <div className="text-[11px] text-purple-700 mt-2 bg-purple-100 rounded px-2 py-1.5">
+                                  💡 <strong>Note:</strong> Left and right previews above are client-rendered splits of the full canvas. 
+                                  To see server-rendered PNG variants with gutter markers, save this template and create a page.
+                                </div>
+                              </div>
+                            </div>
+                          </>
+                        ) : (
+                          <div className="flex items-center justify-center bg-gray-50 border border-gray-200 rounded p-2">
+                            {(() => {
+                              const previewImage = templatePreviewImageId 
+                                ? laidOutImages.find((i) => i.id === templatePreviewImageId) 
+                                : null;
+                              const previewAsset = previewImage ? assetMap.get(previewImage.asset_id) : null;
+                              const previewAssetWithUrl = resolveAssetWithUrl(previewAsset);
+                              const previewLayoutResult = previewImage?.result?.result ?? null;
+                              return (
+                                <PageLayoutPreview
+                                  asset={templatePreviewImageId ? previewAssetWithUrl : null}
+                                  settings={templatePreviewSettings}
+                                  layoutResult={previewLayoutResult}
+                                  maxSizePx={520}
+                                  minHeightPx={320}
+                                  className="border-0 shadow-none bg-transparent p-0"
+                                />
+                              );
+                            })()}
+                          </div>
+                        )}
                         
                         <p className="text-[11px] text-gray-500 text-center md:text-left">
                           {templatePreviewImageId 
@@ -1454,8 +1555,46 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
                         {/* Server Computation Results */}
                         {templatePreviewComputation && (
                           <details className="bg-gray-900 text-green-200 rounded-lg overflow-hidden">
-                            <summary className="cursor-pointer px-3 py-2 text-xs font-semibold hover:bg-gray-800 transition-colors">
-                              🖥️ Server Computation Data (click to expand)
+                            <summary className="cursor-pointer px-3 py-2 text-xs font-semibold hover:bg-gray-800 transition-colors flex items-center justify-between">
+                              <span>🖥️ Server Computation Data (click to expand)</span>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  const btn = e.currentTarget;
+                                  const originalText = btn.textContent;
+                                  const debugData = {
+                                    timestamp: new Date().toISOString(),
+                                    input: {
+                                      settings: buildPreviewSettings(),
+                                      laid_out_image_id: templatePreviewImageId || null,
+                                    },
+                                    output: templatePreviewComputation,
+                                  };
+                                  navigator.clipboard.writeText(JSON.stringify(debugData, null, 2))
+                                    .then(() => {
+                                      // Visual feedback - check if button still exists
+                                      if (btn && btn.textContent !== null) {
+                                        btn.textContent = '✓ Copied!';
+                                        btn.classList.add('text-green-400');
+                                        setTimeout(() => {
+                                          if (btn && btn.textContent !== null) {
+                                            btn.textContent = originalText;
+                                            btn.classList.remove('text-green-400');
+                                          }
+                                        }, 2000);
+                                      }
+                                    })
+                                    .catch((err) => {
+                                      console.error('Failed to copy:', err);
+                                      alert('Failed to copy to clipboard');
+                                    });
+                                }}
+                                className="px-2 py-1 text-[10px] bg-gray-800 hover:bg-gray-700 rounded transition-colors"
+                              >
+                                📋 Copy
+                              </button>
                             </summary>
                             <div className="p-3 space-y-2 text-[11px] font-mono border-t border-gray-700">
                               <div>
@@ -1563,40 +1702,45 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
       <Card>
         <CardHeader>
           <h3 className="text-lg font-semibold text-gray-900">Create New Page</h3>
+          <p className="text-sm text-gray-500 mt-1">
+            Select a template and laid-out image to see a preview before creating
+          </p>
         </CardHeader>
         <CardBody>
-          <form onSubmit={handleCreatePage} className="space-y-6">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                Page Template
-              </label>
-              <select
-                value={selectedTemplateId}
-                onChange={(e) => setSelectedTemplateId(e.target.value)}
-                className="w-full border border-gray-300 rounded-md px-3 py-2 focus:border-primary-500 focus:ring-1 focus:ring-primary-500"
-                required
-              >
-                <option value="">Select template...</option>
-                {pageTemplates.map((tpl) => (
-                  <option key={tpl.id} value={tpl.id}>
-                    {tpl.name} ({tpl.scope})
-                  </option>
-                ))}
-              </select>
-            </div>
+          <form onSubmit={handleCreatePage} className="grid lg:grid-cols-2 gap-6">
+            {/* Left: Form Controls */}
+            <div className="space-y-6">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  Page Template
+                </label>
+                <select
+                  value={selectedTemplateId}
+                  onChange={(e) => setSelectedTemplateId(e.target.value)}
+                  className="w-full border border-gray-300 rounded-md px-3 py-2 focus:border-primary-500 focus:ring-1 focus:ring-primary-500"
+                  required
+                >
+                  <option value="">Select template...</option>
+                  {pageTemplates.map((tpl) => (
+                    <option key={tpl.id} value={tpl.id}>
+                      {tpl.name} ({tpl.scope})
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-3">
-                Select Laid-Out Image
-              </label>
-              {laidOutImages.length === 0 ? (
-                <div className="p-4 bg-yellow-50 border border-yellow-200 rounded-lg">
-                  <p className="text-sm text-yellow-800">
-                    <strong>Note:</strong> You need to create laid-out images first (in the Image Layouts tab) before you can create pages.
-                  </p>
-                </div>
-              ) : (
-                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 max-h-96 overflow-y-auto border border-gray-200 rounded-lg p-3 bg-gray-50">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-3">
+                  Select Laid-Out Image
+                </label>
+                {laidOutImages.length === 0 ? (
+                  <div className="p-4 bg-yellow-50 border border-yellow-200 rounded-lg">
+                    <p className="text-sm text-yellow-800">
+                      <strong>Note:</strong> You need to create laid-out images first (in the Image Layouts tab) before you can create pages.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 max-h-96 overflow-y-auto border border-gray-200 rounded-lg p-3 bg-gray-50">
                   {laidOutImages.map((img) => {
                     const imageLayoutTemplate = imageLayoutTemplateMap.get(img.template_id);
                     const layoutResult = img.result?.result ?? null;
@@ -1649,15 +1793,97 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
                         )}
                       </div>
                     );
-                  })}
-                </div>
-              )}
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex justify-end">
+                <Button type="submit" disabled={!selectedTemplateId || !selectedLaidOutImageId}>
+                  Create Page
+                </Button>
+              </div>
             </div>
 
-            <div className="flex justify-end">
-              <Button type="submit" disabled={!selectedTemplateId || !selectedLaidOutImageId}>
-                Create Page
-              </Button>
+            {/* Right: Preview Panel */}
+            <div className="space-y-4">
+              <div className="text-sm font-semibold text-gray-700">Preview</div>
+              
+              {selectedTemplateId && selectedLaidOutImageId ? (
+                (() => {
+                  const selectedTemplate = pageTemplateMap.get(selectedTemplateId);
+                  const selectedSettings = resolvePageSettings(selectedTemplate);
+                  const selectedImage = laidOutImageMap.get(selectedLaidOutImageId);
+                  const selectedAsset = selectedImage ? assetMap.get(selectedImage.asset_id) : null;
+                  const selectedAssetWithUrl = resolveAssetWithUrl(selectedAsset);
+                  const selectedLayoutResult = selectedImage?.result?.result ?? null;
+                  
+                  return (
+                    <div className="space-y-4">
+                      <div className="flex items-center justify-between text-sm">
+                        <span className="text-gray-600">
+                          {selectedTemplate?.name ?? 'Template'} + {selectedAsset?.filename ?? 'Image'}
+                        </span>
+                        <span className="text-xs font-semibold text-green-600">
+                          Preview
+                        </span>
+                      </div>
+                      
+                      <div className="flex items-center justify-center bg-gray-50 border border-gray-200 rounded p-2">
+                        <PageLayoutPreview
+                          asset={selectedAssetWithUrl}
+                          settings={selectedSettings}
+                          layoutResult={selectedLayoutResult}
+                          maxSizePx={480}
+                          minHeightPx={280}
+                          className="border-0 shadow-none bg-transparent p-0"
+                        />
+                      </div>
+                      
+                      <div className="text-xs text-gray-600 space-y-1">
+                        <div className="flex justify-between">
+                          <span>Template</span>
+                          <span className="font-medium text-gray-900">{selectedTemplate?.name ?? '—'}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>Image</span>
+                          <span className="font-medium text-gray-900">{selectedAsset?.filename ?? '—'}</span>
+                        </div>
+                        {selectedSettings && (
+                          <>
+                            <div className="flex justify-between">
+                              <span>Page Size</span>
+                              <span className="font-medium text-gray-900">
+                                {selectedSettings.pageWidthIn}" × {selectedSettings.pageHeightIn}" @ {selectedSettings.dpi} DPI
+                              </span>
+                            </div>
+                            {selectedSettings.isSpread && (
+                              <div className="flex justify-between">
+                                <span>Mode</span>
+                                <span className="font-medium text-gray-900">📖 Spread (gutter {selectedSettings.gutterWidthIn}")</span>
+                              </div>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()
+              ) : (
+                <div className="border-2 border-dashed border-gray-300 rounded-lg p-8 bg-gray-50 flex flex-col items-center justify-center min-h-[400px]">
+                  <div className="text-center text-gray-400">
+                    <div className="text-5xl mb-3">👀</div>
+                    <p className="text-sm font-medium mb-2">Preview Your Page</p>
+                    <p className="text-xs">
+                      {!selectedTemplateId && !selectedLaidOutImageId
+                        ? 'Select a template and laid-out image to see a preview'
+                        : !selectedTemplateId
+                        ? 'Select a template to continue'
+                        : 'Select a laid-out image to see the preview'}
+                    </p>
+                  </div>
+                </div>
+              )}
             </div>
           </form>
         </CardBody>
@@ -1946,6 +2172,79 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
                       <p className="text-xs text-gray-500 text-center md:text-left">
                         Client preview leverages the stored layout computation for instant feedback.
                       </p>
+                      
+                      {/* Spread Left/Right Variants */}
+                      {settingsResolved?.isSpread && selectedPage.result && (
+                        <div className="border-t pt-4 mt-4">
+                          <div className="flex items-center justify-between mb-3">
+                            <div className="text-sm font-semibold text-gray-700">📖 Spread Split Pages</div>
+                          </div>
+                          <div className="grid grid-cols-2 gap-4">
+                            <div className="space-y-2">
+                              <div className="flex items-center justify-between">
+                                <div className="text-xs font-semibold uppercase tracking-wide text-gray-500">
+                                  Left Page
+                                </div>
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    const url = getPagePreviewUrl(selectedPage, 'left');
+                                    window.open(url, '_blank');
+                                  }}
+                                  className="text-[10px] px-2 py-1 bg-gray-100 hover:bg-gray-200 rounded transition-colors"
+                                >
+                                  👁️ View
+                                </button>
+                              </div>
+                              <div className="bg-white border border-gray-300 rounded p-2 flex items-center justify-center min-h-[200px]">
+                                <img
+                                  src={getPagePreviewUrl(selectedPage, 'left')}
+                                  alt="Left page"
+                                  className="max-w-full max-h-64 object-contain"
+                                  onError={(e) => {
+                                    const target = e.target as HTMLImageElement;
+                                    target.parentElement!.innerHTML =
+                                      '<div class="text-gray-400 text-xs text-center"><div class="text-2xl mb-1">⚠️</div><div>Left variant not available</div></div>';
+                                  }}
+                                />
+                              </div>
+                            </div>
+
+                            <div className="space-y-2">
+                              <div className="flex items-center justify-between">
+                                <div className="text-xs font-semibold uppercase tracking-wide text-gray-500">
+                                  Right Page
+                                </div>
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    const url = getPagePreviewUrl(selectedPage, 'right');
+                                    window.open(url, '_blank');
+                                  }}
+                                  className="text-[10px] px-2 py-1 bg-gray-100 hover:bg-gray-200 rounded transition-colors"
+                                >
+                                  👁️ View
+                                </button>
+                              </div>
+                              <div className="bg-white border border-gray-300 rounded p-2 flex items-center justify-center min-h-[200px]">
+                                <img
+                                  src={getPagePreviewUrl(selectedPage, 'right')}
+                                  alt="Right page"
+                                  className="max-w-full max-h-64 object-contain"
+                                  onError={(e) => {
+                                    const target = e.target as HTMLImageElement;
+                                    target.parentElement!.innerHTML =
+                                      '<div class="text-gray-400 text-xs text-center"><div class="text-2xl mb-1">⚠️</div><div>Right variant not available</div></div>';
+                                  }}
+                                />
+                              </div>
+                            </div>
+                          </div>
+                          <p className="text-[11px] text-gray-500 mt-2">
+                            Server-rendered left and right pages with gutter split. Black dashed lines mark the binding edge.
+                          </p>
+                        </div>
+                      )}
                     </div>
                   </div>
                 );

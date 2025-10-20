@@ -223,23 +223,44 @@ func makeThumbnail(src image.Image, maxSide int) image.Image {
 func splitSpread(canvas *image.RGBA, s pagelayout.PageLayoutSettings) (image.Image, image.Image) {
 	b := canvas.Bounds()
 	W := b.Dx()
-	// Split at center; optionally consider gutter to shrink both halves
+	H := b.Dy()
+	// Split at center; gutter defines the gap, overlap extends each page into the gutter
 	g := s.InchesToPixels(s.GutterWidthIn)
+	overlap := s.InchesToPixels(s.GutterOverlapIn)
 	center := W / 2
-	leftEnd := center - g/2
+	
+	// Without overlap: left ends at (center - g/2), right starts at (center + g/2)
+	// With overlap: each page extends by overlap amount into the gutter
+	leftEnd := center - g/2 + overlap
 	if leftEnd < 0 {
 		leftEnd = center
 	}
-	rightStart := center + g/2
+	if leftEnd > W {
+		leftEnd = W
+	}
+	
+	rightStart := center + g/2 - overlap
+	if rightStart < 0 {
+		rightStart = 0
+	}
 	if rightStart > W {
 		rightStart = center
 	}
-	leftRect := image.Rect(0, 0, leftEnd, b.Dy())
-	rightRect := image.Rect(rightStart, 0, W, b.Dy())
-	left := image.NewRGBA(image.Rect(0, 0, leftRect.Dx(), leftRect.Dy()))
-	right := image.NewRGBA(image.Rect(0, 0, rightRect.Dx(), rightRect.Dy()))
+	
+	// Source rectangles from the full canvas
+	leftRect := image.Rect(0, 0, leftEnd, H)
+	rightRect := image.Rect(rightStart, 0, W, H)
+	
+	// Create output images with appropriate sizes
+	leftW := leftEnd
+	rightW := W - rightStart
+	left := image.NewRGBA(image.Rect(0, 0, leftW, H))
+	right := image.NewRGBA(image.Rect(0, 0, rightW, H))
+	
+	// Copy pixels
 	draw.Draw(left, left.Bounds(), canvas, leftRect.Min, draw.Src)
 	draw.Draw(right, right.Bounds(), canvas, rightRect.Min, draw.Src)
+	
 	return left, right
 }
 
