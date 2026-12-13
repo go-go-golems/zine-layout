@@ -51,7 +51,7 @@ func TestRenderPage_UsesLayoutCrop(t *testing.T) {
 	center := result.Full.At(result.Full.Bounds().Dx()/2, result.Full.Bounds().Dy()/2)
 	r, g, b, _ := center.RGBA()
 	// Allow some tolerance due to scaling; but dominant channel should be blue
-	if !(b > r && b > g) {
+	if b <= r || b <= g {
 		t.Fatalf("expected center to be predominantly blue, got R=%d G=%d B=%d", r, g, b)
 	}
 }
@@ -135,21 +135,21 @@ func TestRenderPage_SnapUsesTargetRect(t *testing.T) {
 	// Pixel inside margin before target should be white
 	marginSample := canvas.At(marginPx-10, marginPx+10)
 	r, g, b, _ := marginSample.RGBA()
-	if !(r > 64000 && g > 64000 && b > 64000) {
+	if r <= 64000 || g <= 64000 || b <= 64000 {
 		t.Fatalf("expected margin pixel to be white, got R=%d G=%d B=%d", r, g, b)
 	}
 
 	// Pixel inside the target area should be blue
 	insideSample := canvas.At(marginPx+10, marginPx+10)
 	r, g, b, _ = insideSample.RGBA()
-	if !(b > r && b > g) {
+	if b <= r || b <= g {
 		t.Fatalf("expected target pixel to retain source colour, got R=%d G=%d B=%d", r, g, b)
 	}
 
 	// Pixel beyond target width inside content should remain white
 	beyondSample := canvas.At(marginPx+int(target.W)+10, marginPx+10)
 	r, g, b, _ = beyondSample.RGBA()
-	if !(r > 64000 && g > 64000 && b > 64000) {
+	if r <= 64000 || g <= 64000 || b <= 64000 {
 		t.Fatalf("expected area beyond target to be untouched, got R=%d G=%d B=%d", r, g, b)
 	}
 }

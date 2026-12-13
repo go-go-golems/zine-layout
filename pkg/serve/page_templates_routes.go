@@ -465,7 +465,7 @@ func (s *Server) handlePageLayoutCompute(w http.ResponseWriter, r *http.Request)
 		g := settings.InchesToPixels(settings.GutterWidthIn)
 		overlap := settings.InchesToPixels(settings.GutterOverlapIn)
 		center := w / 2
-		
+
 		// Without overlap: left ends at (center - g/2), right starts at (center + g/2)
 		// With overlap: each page extends by overlap amount into the gutter
 		leftEnd := center - g/2 + overlap
@@ -475,7 +475,7 @@ func (s *Server) handlePageLayoutCompute(w http.ResponseWriter, r *http.Request)
 		if leftEnd > w {
 			leftEnd = w
 		}
-		
+
 		rightStart := center + g/2 - overlap
 		if rightStart < 0 {
 			rightStart = 0
@@ -483,14 +483,14 @@ func (s *Server) handlePageLayoutCompute(w http.ResponseWriter, r *http.Request)
 		if rightStart > w {
 			rightStart = center
 		}
-		
+
 		leftW := leftEnd
 		rightW := w - rightStart
-		
+
 		response["spread"] = map[string]any{
-			"center_x": center,
+			"center_x":        center,
 			"gutter_width_px": g,
-			"overlap_px": overlap,
+			"overlap_px":      overlap,
 			"left_page": map[string]any{
 				"source_x": 0,
 				"source_y": 0,

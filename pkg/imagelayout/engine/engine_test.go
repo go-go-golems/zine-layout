@@ -105,6 +105,7 @@ func TestInputsValidation(t *testing.T) {
 func TestComputeViewportCropMode(t *testing.T) {
 	settings := imagelayout.DefaultSettings()
 	settings.Mode = "crop"
+	settings.CropToFill = true
 	cw := 1200.0
 	ch := 800.0
 	settings.CropWidthPx = &cw
@@ -124,7 +125,7 @@ func TestComputeViewportCropMode(t *testing.T) {
 	if !almostEqual(result.CanvasRect.W, cw) || !almostEqual(result.CanvasRect.H, ch) {
 		t.Fatalf("expected canvas %fx%f got %fx%f", cw, ch, result.CanvasRect.W, result.CanvasRect.H)
 	}
-	if result.TargetRect.X != 0 || result.TargetRect.Y != 0 {
+	if !almostEqual(result.TargetRect.X, 0) || !almostEqual(result.TargetRect.Y, 0) {
 		t.Fatalf("expected target origin at 0, got (%f,%f)", result.TargetRect.X, result.TargetRect.Y)
 	}
 }

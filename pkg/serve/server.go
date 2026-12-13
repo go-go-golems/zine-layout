@@ -166,7 +166,7 @@ func (s *Server) Routes() http.Handler {
 
 	mux.HandleFunc("/api/page-templates", s.handlePageTemplates)
 	mux.HandleFunc("/api/page-templates/", s.handlePageTemplateRoutes)
-	
+
 	mux.HandleFunc("/api/page-layout/compute", s.handlePageLayoutCompute)
 
 	mux.HandleFunc("/api/presets", s.handlePresets)

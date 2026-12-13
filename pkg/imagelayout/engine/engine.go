@@ -432,7 +432,7 @@ func positionOffsets(units string, px, py float64, targetW, targetH, dstW, dstH 
 	// Calculate the overflow/free space (can be negative if image is larger than target)
 	freeX := targetW - dstW
 	freeY := targetH - dstH
-	
+
 	// For normalized coordinates [-1, +1]:
 	// -1 = align to top/left (or show top/left portion if overflow)
 	//  0 = center (show center portion)

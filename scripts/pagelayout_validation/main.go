@@ -387,7 +387,7 @@ func writePNG(path string, img image.Image) error {
 	if err != nil {
 		return err
 	}
-	defer fp.Close()
+	defer func() { _ = fp.Close() }()
 	return png.Encode(fp, img)
 }
 
@@ -577,7 +577,7 @@ func writeReport(outRoot string, results []runResult) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	return t.Execute(f, data)
 }
@@ -587,9 +587,9 @@ func makeSampleImage(width, height int) image.Image {
 	// Base gradient
 	for y := 0; y < height; y++ {
 		for x := 0; x < width; x++ {
-			r := uint8((x * 255) / max(1, width-1))
-			g := uint8((y * 255) / max(1, height-1))
-			b := uint8(((x + y) * 255) / max(1, width+height-2))
+			r := uint8((x * 255) / maxInt(1, width-1))
+			g := uint8((y * 255) / maxInt(1, height-1))
+			b := uint8(((x + y) * 255) / maxInt(1, width+height-2))
 			img.Set(x, y, color.RGBA{R: r, G: g, B: b, A: 255})
 		}
 	}
@@ -597,7 +597,7 @@ func makeSampleImage(width, height int) image.Image {
 	// Overlay diagonal stripes to make orientation obvious.
 	overlay := image.NewRGBA(img.Bounds())
 	stripeColor := color.RGBA{R: 255, G: 255, B: 255, A: 60}
-	stripeWidth := max(12, width/30)
+	stripeWidth := maxInt(12, width/30)
 	for x := -height; x < width; x += stripeWidth * 2 {
 		for i := 0; i < stripeWidth; i++ {
 			xPos := x + i
@@ -613,7 +613,7 @@ func makeSampleImage(width, height int) image.Image {
 	return img
 }
 
-func max(a, b int) int {
+func maxInt(a, b int) int {
 	if a > b {
 		return a
 	}

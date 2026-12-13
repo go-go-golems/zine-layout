@@ -457,7 +457,7 @@ func savePNG(path string, img image.Image) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	return png.Encode(f, img)
 }
 
@@ -549,12 +549,12 @@ func renderOutputs(root, scenarioID, sizeID string, src image.Image, comp imagel
 		Result:         comp.Result,
 		ThumbnailMaxPx: 512,
 	}
-	
+
 	renderResult, err := imagelayout.Render(ctx)
 	if err != nil {
 		return "", "", 0, 0, 0, 0, fmt.Errorf("render layout: %w", err)
 	}
-	
+
 	canvas := renderResult.Full
 
 	renderPath := filepath.Join(root, "renders", fmt.Sprintf("%s_%s.png", scenarioID, sizeID))
@@ -585,26 +585,6 @@ func rectToImageRect(r imagelayout.Rect) image.Rectangle {
 		y1 = y0
 	}
 	return image.Rect(x0, y0, x1, y1)
-}
-
-func cropImage(src image.Image, rect imagelayout.Rect) image.Image {
-	if src == nil {
-		return nil
-	}
-	srcB := src.Bounds()
-	cropRect := rectToImageRect(rect).Intersect(srcB)
-	if cropRect.Empty() {
-		return src
-	}
-	type subImager interface {
-		SubImage(r image.Rectangle) image.Image
-	}
-	if si, ok := src.(subImager); ok {
-		return si.SubImage(cropRect)
-	}
-	out := image.NewRGBA(image.Rect(0, 0, cropRect.Dx(), cropRect.Dy()))
-	draw.Draw(out, out.Bounds(), src, cropRect.Min, draw.Src)
-	return out
 }
 
 func annotateSource(src image.Image, rect imagelayout.Rect) image.Image {
@@ -843,7 +823,7 @@ func writeReport(root string, results []runResult) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	return t.Execute(f, data)
 }

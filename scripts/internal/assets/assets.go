@@ -56,7 +56,7 @@ func Load(dir string, limit int) ([]Asset, error) {
 		}
 
 		img, _, decodeErr := image.Decode(f)
-		f.Close()
+		_ = f.Close()
 		if decodeErr != nil {
 			return nil, fmt.Errorf("decode asset %q: %w", path, decodeErr)
 		}

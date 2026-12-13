@@ -650,7 +650,7 @@ func savePNG(path string, img image.Image) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	return png.Encode(f, img)
 }
 
@@ -673,7 +673,7 @@ func validateOutputs(specPath string, inputs []imageInfo, renderDir string, root
 			return nil, fmt.Errorf("open input %s: %w", info.Path, err)
 		}
 		img, _, err := image.Decode(f)
-		f.Close()
+		_ = f.Close()
 		if err != nil {
 			return nil, fmt.Errorf("decode input %s: %w", info.Path, err)
 		}
@@ -770,7 +770,7 @@ func imageDimensions(path string) (int, int, error) {
 	if err != nil {
 		return 0, 0, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	img, _, err := image.DecodeConfig(f)
 	if err != nil {
 		return 0, 0, err
@@ -1093,7 +1093,7 @@ func writeReport(root string, results []runResult) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	return t.Execute(f, data)
 }

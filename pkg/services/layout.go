@@ -291,7 +291,7 @@ func (s *LayoutService) RenderPreview(imageID string) (*ImageLayoutRenderResult,
 	if err != nil {
 		return nil, fmt.Errorf("open asset image: %w", err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	srcImg, _, err := image.Decode(f)
 	if err != nil {
 		return nil, fmt.Errorf("decode image: %w", err)

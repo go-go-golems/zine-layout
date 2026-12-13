@@ -228,7 +228,7 @@ func splitSpread(canvas *image.RGBA, s pagelayout.PageLayoutSettings) (image.Ima
 	g := s.InchesToPixels(s.GutterWidthIn)
 	overlap := s.InchesToPixels(s.GutterOverlapIn)
 	center := W / 2
-	
+
 	// Without overlap: left ends at (center - g/2), right starts at (center + g/2)
 	// With overlap: each page extends by overlap amount into the gutter
 	leftEnd := center - g/2 + overlap
@@ -238,7 +238,7 @@ func splitSpread(canvas *image.RGBA, s pagelayout.PageLayoutSettings) (image.Ima
 	if leftEnd > W {
 		leftEnd = W
 	}
-	
+
 	rightStart := center + g/2 - overlap
 	if rightStart < 0 {
 		rightStart = 0
@@ -246,21 +246,21 @@ func splitSpread(canvas *image.RGBA, s pagelayout.PageLayoutSettings) (image.Ima
 	if rightStart > W {
 		rightStart = center
 	}
-	
+
 	// Source rectangles from the full canvas
 	leftRect := image.Rect(0, 0, leftEnd, H)
 	rightRect := image.Rect(rightStart, 0, W, H)
-	
+
 	// Create output images with appropriate sizes
 	leftW := leftEnd
 	rightW := W - rightStart
 	left := image.NewRGBA(image.Rect(0, 0, leftW, H))
 	right := image.NewRGBA(image.Rect(0, 0, rightW, H))
-	
+
 	// Copy pixels
 	draw.Draw(left, left.Bounds(), canvas, leftRect.Min, draw.Src)
 	draw.Draw(right, right.Bounds(), canvas, rightRect.Min, draw.Src)
-	
+
 	return left, right
 }
 
