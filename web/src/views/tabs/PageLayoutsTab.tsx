@@ -37,6 +37,8 @@ type PagePreviewEntry = {
 
 type PagePreviewState = Record<string, PagePreviewEntry>;
 
+type TemplatePreviewComputation = Awaited<ReturnType<ReturnType<ReturnType<typeof useComputePageLayoutMutation>[0]>['unwrap']>>;
+
 export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => {
   // Fetch data
   const pageTemplatesQuery = useGetPageTemplatesQuery({ projectId });
@@ -248,7 +250,7 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
   const [pagePreviewMode, setPagePreviewMode] = useState<'client' | 'server'>('client');
   // Template preview state
   const [templatePreviewImageId, setTemplatePreviewImageId] = useState<string>('');
-  const [templatePreviewComputation, setTemplatePreviewComputation] = useState<Record<string, unknown> | null>(null);
+  const [templatePreviewComputation, setTemplatePreviewComputation] = useState<TemplatePreviewComputation | null>(null);
   const [isComputingPreview, setIsComputingPreview] = useState(false);
   const [templatePreviewFullCanvas, setTemplatePreviewFullCanvas] = useState<HTMLCanvasElement | null>(null);
   // Template form state
@@ -1466,7 +1468,7 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
                                   <div className="flex items-center justify-center bg-gray-50 border border-gray-200 rounded p-2">
                                     <PageSpreadSplitPreview
                                       fullPageCanvas={templatePreviewFullCanvas}
-                                      spreadGeometry={templatePreviewComputation.spread as any}
+                                      spreadGeometry={templatePreviewComputation.spread}
                                       side="left"
                                       settings={templatePreviewSettings}
                                       maxSizePx={280}
@@ -1482,7 +1484,7 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
                                   <div className="flex items-center justify-center bg-gray-50 border border-gray-200 rounded p-2">
                                     <PageSpreadSplitPreview
                                       fullPageCanvas={templatePreviewFullCanvas}
-                                      spreadGeometry={templatePreviewComputation.spread as any}
+                                      spreadGeometry={templatePreviewComputation.spread}
                                       side="right"
                                       settings={templatePreviewSettings}
                                       maxSizePx={280}
@@ -1506,11 +1508,11 @@ export const PageLayoutsTab: React.FC<PageLayoutsTabProps> = ({ projectId }) => 
                                   <>
                                     <div className="border-t border-purple-300 mt-2 pt-2">
                                       <div className="font-semibold text-purple-900 mb-1">Split Page Sizes (with overlap):</div>
-                                      <div>• Left: {(templatePreviewComputation.spread as any).left_page.dest_w} × {(templatePreviewComputation.spread as any).left_page.dest_h} px</div>
-                                      <div>• Right: {(templatePreviewComputation.spread as any).right_page.dest_w} × {(templatePreviewComputation.spread as any).right_page.dest_h} px</div>
-                                      {(templatePreviewComputation.spread as any).overlap_px > 0 && (
+                                      <div>• Left: {(templatePreviewComputation.spread).left_page.dest_w} × {(templatePreviewComputation.spread).left_page.dest_h} px</div>
+                                      <div>• Right: {(templatePreviewComputation.spread).right_page.dest_w} × {(templatePreviewComputation.spread).right_page.dest_h} px</div>
+                                      {(templatePreviewComputation.spread).overlap_px > 0 && (
                                         <div className="text-[10px] text-purple-700 mt-1">
-                                          Each page extends {(templatePreviewComputation.spread as any).overlap_px}px into the gutter area
+                                          Each page extends {(templatePreviewComputation.spread).overlap_px}px into the gutter area
                                         </div>
                                       )}
                                     </div>
